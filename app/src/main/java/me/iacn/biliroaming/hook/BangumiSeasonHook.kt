@@ -22,6 +22,7 @@ import me.iacn.biliroaming.network.BiliRoamingApi
 import me.iacn.biliroaming.network.BiliRoamingApi.getAreaSearchBangumi
 import me.iacn.biliroaming.network.BiliRoamingApi.getContent
 import me.iacn.biliroaming.network.BiliRoamingApi.getSeason
+import me.iacn.biliroaming.network.BiliRoamingApi.getSpace
 import me.iacn.biliroaming.utils.*
 import org.json.JSONObject
 import java.io.InputStream
@@ -277,6 +278,11 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
             instance.retrofitResponseClass?.hookBeforeAllConstructors { param ->
                 val url = getRetrofitUrl(param.args[0])
                 val body = param.args[1] ?: return@hookBeforeAllConstructors
+                if (url?.contains("space") == true) {
+                    Log.d(
+                        "br-fixspace: HOOK url=$url body=${body.javaClass.name} okio=${instance.okioWrapperClass?.name} isOkio=${body.javaClass == instance.okioWrapperClass} on=${sPrefs.getBoolean("fix_space", false)}"
+                    )
+                }
                 if (url?.startsWith("https://api.bilibili.com/pgc/view/v2/app/season") == true &&
                     body.javaClass == instance.okioWrapperClass
                 ) {
@@ -298,6 +304,43 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                             callMethod(instance.okioReadFrom(), newStream)
                         })
                     body.setLongField(instance.okioLength(), newStream?.available()?.toLong() ?: 0L)
+                }
+                // 修复被屏蔽的 UP 主空间：9.24.0 起 x/v2/space 是 @Streaming 返回原始流。
+                // body 是 okhttp3.ResponseBody 子类（如 oav0 / ResponseBody$a），并非 okioWrapperClass 单例，
+                // 需按字段类型通用定位 source(BufferedSource) 与 contentLength(long) 字段。
+                if (url?.startsWith("https://app.bilibili.com/x/v2/space?") == true &&
+                    instance.responseBodyClass?.isInstance(body) == true &&
+                    sPrefs.getBoolean("fix_space", false)
+                ) {
+                    val srcField = body.javaClass.declaredFields.firstOrNull {
+                        it.type.name == "okio.BufferedSource"
+                    }
+                    val lenField = body.javaClass.declaredFields.firstOrNull {
+                        it.type == Long::class.javaPrimitiveType
+                    }
+                    srcField?.isAccessible = true
+                    lenField?.isAccessible = true
+                    val source = srcField?.get(body)
+                    val json = (source?.callMethodOrNullAs<InputStream?>(instance.okioInputStream()))
+                        ?.use { it.readBytes().toString(Charsets.UTF_8).toJSONObject() }
+                    val code = json?.optInt("code", FAIL_CODE)
+                    val mid = Uri.parse(url).getQueryParameter("vmid")?.toLongOrNull()
+                    Log.d("br-fixspace: body=${body.javaClass.name} srcField=${srcField?.name} code=$code mid=$mid")
+                    if (code != 0 && json != null && mid != null) {
+                        val fixed = getSpace(mid)
+                        Log.d("br-fixspace: fixed=${fixed != null}")
+                        if (fixed != null) {
+                            json.put("code", 0)
+                            json.put("data", fixed.toJSONObject())
+                            json.put("message", "0")
+                            val newStream = json.toString().byteInputStream()
+                            val newSource = instance.okioBufferClass?.new()?.apply {
+                                callMethod(instance.okioReadFrom(), newStream)
+                            }
+                            srcField?.set(body, newSource)
+                            lenField?.setLong(body, newStream.available().toLong())
+                        }
+                    }
                 }
                 // Filter non-bangumi responses
                 // If it isn't bangumi, the type variable will not exist in this map

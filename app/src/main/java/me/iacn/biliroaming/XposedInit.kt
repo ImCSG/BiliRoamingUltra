@@ -114,6 +114,12 @@ class XposedInit : IXposedHookLoadPackage, IXposedHookZygoteInit {
                     startHookDeferred { AutoLikeHook(lpparam.classLoader) }
                     startHookDeferred { ShareHook(lpparam.classLoader) }
                     
+                    // 自由复制/长按自由复制是独立开关（copy_comment / comment_copy_enhance），
+                    // 不应依赖主功能开关 main_func，否则只开复制功能的用户完全不会挂载。
+                    if (copyEnabled) {
+                        startHook { CopyHook(lpparam.classLoader) }
+                        startHookDeferred { CopyCommentHook(lpparam.classLoader) }
+                    }
                     if (mainEnabled) {
                     startHook { SplashHook(lpparam.classLoader) }
                     startHook { AdBlockHook(lpparam.classLoader) }
@@ -123,12 +129,6 @@ class XposedInit : IXposedHookLoadPackage, IXposedHookZygoteInit {
                     startHookDeferred { DrawerHook(lpparam.classLoader) }
                     startHookDeferred { CoverHook(lpparam.classLoader) }
                     startHook { SubtitleHook(lpparam.classLoader) }
-                    if (copyEnabled) {
-                    startHook { CopyHook(lpparam.classLoader) }
-                    }
-                    if (copyEnabled) {
-                    startHookDeferred { CopyCommentHook(lpparam.classLoader) }
-                    }
                     startHook { LiveRoomHook(lpparam.classLoader) }
                     startHook { QualityHook(lpparam.classLoader) }
                     startHook { DynamicHook(lpparam.classLoader) }

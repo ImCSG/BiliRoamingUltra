@@ -94,6 +94,7 @@
         <MultiSelectListPreference android:entries="@array/tab_entries" android:entryValues="@array/tab_values" android:key="customize_home_tab" android:summary="@string/customize_home_tab_summary" android:title="@string/customize_home_tab_title" />
         <MultiSelectListPreference android:entries="@array/home_recommend_entries" android:entryValues="@array/home_recommend_values" android:key="customize_home_recommend" android:summary="@string/customize_home_recommend_summary" android:title="@string/customize_home_recommend_title" />
         <MultiSelectListPreference android:entries="@array/space_entries" android:entryValues="@array/space_values" android:key="customize_space" android:summary="@string/customize_space_summary" android:title="@string/customize_space_title" />
+        <SwitchPreference android:key="fix_space" android:summary="@string/fix_space_summary" android:title="@string/fix_space_title" />
         <Preference android:key="danmaku_filter" android:summary="@string/danmaku_filter_summary" android:title="@string/danmaku_filter_title" />
         <SwitchPreference android:key="disable_vip_dm_colorful" android:summary="@string/disable_vip_dm_colorful_summary" android:title="@string/disable_vip_dm_colorful_title" />
         <SwitchPreference android:key="comment_copy" android:summary="@string/comment_copy_summary" android:title="@string/comment_copy_title" />
