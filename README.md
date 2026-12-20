@@ -1,8 +1,6 @@
-# BiliRoaming_next
+# BiliRoamingUltra
 
-基于原版哔哩漫游，适配新版哔哩哔哩，并提供 LSPatch 版本给无 root 用户。
-
-用户可于 [Releases](../../releases) 页面下载。
+基于 BiliRoaming 1.7.0 原版界面，适配哔哩哔哩 9.24.0。当前为私有仓库，暂不公开发布。
 
 > 这是个人修改版，并非官方版本。使用前请阅读文末的说明与免责声明。
 
@@ -11,7 +9,7 @@
 - 解除番剧区域限制（需在设置中配置解析服务器）
 - 广告过滤：首页 banner、视频页推广/推荐、暂停广告等
 - 视频全屏/半屏清晰度设置
-- **Material Design 3 设置界面**：分类清晰、支持搜索、胶囊状态标记
+- 恢复 1.7.0 原版设置界面与主界面，并补回被删除的原版功能
 - **长按复制增强**：动态正文、动态评论、视频标题/简介
 - 部分界面净化与功能增强
 - 提供免 root 的 LSPatch 整合包
@@ -23,9 +21,9 @@
 | 文件 | 说明 |
 | --- | --- |
 | `*_noroot.apk` | LSPatch 整合版，**无需 root**，也无需安装 LSPatch 管理器 |
-| `BiliRoaming_*.apk` | Xposed 模块，供 root / LSPosed 用户使用 |
+| `BiliRoamingUltra_*.apk` | Xposed 模块，供 root / LSPosed 用户使用 |
 
-支持的客户端：哔哩哔哩 Android **9.8.0**（`tv.danmaku.bili`，versionCode `9080300`）。
+支持的客户端：哔哩哔哩 Android **9.24.0**（`tv.danmaku.bili`）。
 
 > 免 root 版与官方版签名不同，安装前请先卸载官方哔哩哔哩或旧版整合包，否则会提示签名冲突。
 
