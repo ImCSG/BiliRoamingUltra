@@ -20,4 +20,4 @@ dependencyResolutionManagement {
         maven(url = "https://api.xposed.info")
     }
 }
-rootProject.name = "BiliRoaming"
+rootProject.name = "BiliRoamingUltra"

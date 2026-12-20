@@ -10,7 +10,7 @@ plugins {
     alias(libs.plugins.lsplugin.apktransform)
 }
 
-val appVerCode = 20251219
+val appVerCode = 20251220
 val appVerName: String by rootProject
 
 apksign {
@@ -23,7 +23,7 @@ apksign {
 apktransform {
     copy {
         when (it.buildType) {
-            "release" -> file("${it.name}/BiliRoaming_${appVerName}.apk")
+            "release" -> file("${it.name}/BiliRoamingUltra_${appVerName}.apk")
             else -> null
         }
     }

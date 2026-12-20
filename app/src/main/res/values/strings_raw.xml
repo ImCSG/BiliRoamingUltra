@@ -1,13 +1,13 @@
 <!-- Here place some not translatable string resources -->
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="author_list">yujincheng08/iAcn/djytw/LTW&amp;DeepSeek</string>
-    <string name="version_url">https://api.github.com/repos/ltw253/BiliRoaming_next/releases/latest</string>
-    <string name="update_url">https://github.com/ltw253/BiliRoaming_next/releases/latest</string>
-    <string name="server_url">https://github.com/ltw253/BiliRoaming_next</string>
-    <string name="github_url">https://github.com/ltw253/BiliRoaming_next</string>
-    <string name="afdian_url">https://github.com/ltw253/BiliRoaming_next</string>
+    <string name="version_url">https://api.github.com/repos/ImCSG/BiliRoamingUltra/releases/latest</string>
+    <string name="update_url">https://github.com/ImCSG/BiliRoamingUltra/releases/latest</string>
+    <string name="server_url">https://github.com/ImCSG/BiliRoamingUltra</string>
+    <string name="github_url">https://github.com/ImCSG/BiliRoamingUltra</string>
+    <string name="afdian_url">https://github.com/ImCSG/BiliRoamingUltra</string>
     <string name="tg_url">https://t.me/biliroaming</string>
-    <string name="help_url">https://github.com/ltw253/BiliRoaming_next/blob/main/README.md</string>
+    <string name="help_url">https://github.com/ImCSG/BiliRoamingUltra/blob/main/README.md</string>
     <string name="group_url">mqqguild://guild/share?inviteCode=NVoD5&amp;from=246610</string>
     <string name="bos_host">upos-sz-mirrorbos.bilivideo.com</string>
     <string name="cos_host">upos-sz-mirrorcos.bilivideo.com</string>
