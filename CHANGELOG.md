@@ -2,26 +2,17 @@
 
 ## Ultra 1.0.0
 
-首个公开版本：基于 BiliRoaming 1.7.0 原版源码适配哔哩哔哩 9.24.0，恢复原版界面并补回被删除的原版功能。
+首个公开版本：基于 BiliRoaming 1.7.0 源码适配哔哩哔哩 9.24.0。
 
 ### 适配
 
 - 适配哔哩哔哩 Android **9.24.0**（`tv.danmaku.bili`）：
-  - 适配新版评论长按菜单（`CommentMoreMenuDialog`、`CommentMoreMenuKt`），恢复长按复制增强。
+  - 适配新版评论长按菜单（`CommentMoreMenuDialog`、`CommentMoreMenuKt`），支持长按复制增强。
   - 「修复 UP 主空间」适配 9.24.0 的流式响应（`x/v2/space`），被屏蔽的 UP 主空间可修复。
   - 番剧 / 影视区域限制相关逻辑适配新版客户端。
 - 兼容哔哩哔哩 HD **2.5.1**（`tv.danmaku.bilibilihd`）：
   - 修复点击「哔哩漫游设置」时崩溃（`Dependency "hidden" not found`）。
   - 修复 `homeUserCenterList` 为空时的崩溃。
-
-### 恢复
-
-- 设置页与主界面恢复为 **BiliRoaming 1.7.0 原版界面**，移除 1.7.3 起引入的 Material 3 重做界面。
-- 补回在二改版本中被删除的原版功能：
-  - 禁止自动转到动态
-  - 强制旧版直播间样式
-  - 修复 UP 主空间
-  - 隐藏功能分类及对应设置项
 
 ### 新增
 
