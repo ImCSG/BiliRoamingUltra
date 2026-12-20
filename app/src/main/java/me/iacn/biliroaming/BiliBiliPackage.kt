@@ -137,6 +137,7 @@ class BiliBiliPackage constructor(private val mClassLoader: ClassLoader, mContex
     val commentSpanTextViewClass by Weak { mHookInfo.commentSpan from mClassLoader }
     val commentSpanEllipsisTextViewClass by Weak { "com.bilibili.app.comm.comment2.widget.CommentSpanEllipsisTextView" from mClassLoader }
     val liveRoomActivityClass by Weak { "com.bilibili.bililive.room.ui.roomv3.LiveRoomActivityV3" from mClassLoader }
+    val liveKvConfigHelperClass by Weak { "com.bilibili.bililive.tec.kvcore.LiveKvConfigHelper" from mClassLoader }
     val storyVideoActivityClass by Weak { "com.bilibili.video.story.StoryVideoActivity" from mClassLoader }
     val okioWrapperClass by Weak { mHookInfo.okio.class_ from mClassLoader }
     val okioBufferClass by Weak { mHookInfo.okioBuffer.class_ from mClassLoader }

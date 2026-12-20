@@ -58,10 +58,6 @@ class XposedInit : IXposedHookLoadPackage, IXposedHookZygoteInit {
                     Log.d("Bilibili version: ${getPackageVersion(lpparam.packageName)} (${if (is64) "64" else "32"}bit)")
                     Log.d("SDK: ${Build.VERSION.RELEASE}(${Build.VERSION.SDK_INT}); Phone: ${Build.BRAND} ${Build.MODEL}")
                     Log.d("Config: ${sPrefs.all}")
-                    // 「启用隐藏功能」已合并进主开关：模块生效即启用隐藏功能（不再单独显示开关）
-                    if (!sPrefs.getBoolean("hidden", false)) {
-                        sPrefs.edit().putBoolean("hidden", true).apply()
-                    }
                     XposedBridge.log(
                         "BiliRoaming ${BuildConfig.VERSION_NAME} loaded in ${lpparam.processName}, " +
                                 "bilibili ${getPackageVersion(lpparam.packageName)}"
@@ -148,7 +144,7 @@ class XposedInit : IXposedHookLoadPackage, IXposedHookZygoteInit {
                     startHook { DanmakuHook(lpparam.classLoader) }
                     startHook { BangumiPageAdHook(lpparam.classLoader) }
                     startHook { VideoQualityHook(lpparam.classLoader) }
-                    // startHook(PublishToFollowingHook(lpparam.classLoader))
+                    startHook { PublishToFollowingHook(lpparam.classLoader) }
                     startHook { UposReplaceHook(lpparam.classLoader) }
                     startHook { SpeedHook(lpparam.classLoader) }
                     startHook { MultiWindowHook(lpparam.classLoader) }

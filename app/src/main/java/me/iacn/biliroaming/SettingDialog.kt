@@ -12,7 +12,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
@@ -41,7 +40,6 @@ import kotlinx.coroutines.*
 import me.iacn.biliroaming.BiliBiliPackage.Companion.instance
 import me.iacn.biliroaming.hook.JsonHook
 import me.iacn.biliroaming.hook.SplashHook
-import me.iacn.biliroaming.ui.MaterialSettingsDialog
 import me.iacn.biliroaming.utils.*
 import me.iacn.biliroaming.utils.UposReplaceHelper.isLocatedCn
 import java.io.ByteArrayOutputStream
@@ -82,17 +80,15 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
                 Context.MODE_MULTI_PROCESS
             )
             if (!prefs.getBoolean("hidden", false)) {
-                // 新分类结构里已没有 hidden_group 分类，这里做空安全处理（兼容旧布局）
-                (findPreference("hidden_group") as? PreferenceCategory)?.let {
-                    preferenceScreen.removePreference(it)
-                }
+                val hiddenGroup = findPreference("hidden_group") as PreferenceCategory
+                preferenceScreen.removePreference(hiddenGroup)
             }
             findPreference("version")?.summary = BuildConfig.VERSION_NAME
             findPreference("version")?.onPreferenceClickListener = this
             findPreference("custom_splash")?.onPreferenceChangeListener = this
             findPreference("custom_splash_logo")?.onPreferenceChangeListener = this
             findPreference("save_log")?.summary =
-                XposedInit.moduleRes.getString(R.string.save_log_summary).format(logFile.absolutePath)
+                context.getString(R.string.save_log_summary).format(logFile.absolutePath)
             findPreference("custom_server")?.onPreferenceClickListener = this
             findPreference("test_upos")?.onPreferenceClickListener = this
             findPreference("customize_bottom_bar")?.onPreferenceClickListener = this
@@ -114,8 +110,7 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             findPreference("copy_access_key")?.onPreferenceClickListener = this
             findPreference("purify_story_video_ad")?.onPreferenceClickListener = this
             findPreference("long_press_speed")?.onPreferenceClickListener = this
-            findPreference("half_screen_quality")?.onPreferenceClickListener = this
-            findPreference("full_screen_quality")?.onPreferenceClickListener = this
+            findPreference("info_bottom_tab_entry")?.onPreferenceClickListener = this
             checkCompatibleVersion()
             searchItems = retrieve(preferenceScreen)
             checkUpdate()
@@ -160,22 +155,22 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
 
         private fun SearchItem.appendExtraKeywords() = when (key) {
             "custom_subtitle" -> {
-                extra.add(XposedInit.moduleRes.getString(R.string.custom_subtitle_remove_bg))
-                extra.add(XposedInit.moduleRes.getString(R.string.custom_subtitle_bold))
-                extra.add(XposedInit.moduleRes.getString(R.string.custom_subtitle_font_size))
-                extra.add(XposedInit.moduleRes.getString(R.string.custom_subtitle_stroke_color))
-                extra.add(XposedInit.moduleRes.getString(R.string.custom_subtitle_stroke_width))
-                extra.add(XposedInit.moduleRes.getString(R.string.custom_subtitle_offset))
+                extra.add(context.getString(R.string.custom_subtitle_remove_bg))
+                extra.add(context.getString(R.string.custom_subtitle_bold))
+                extra.add(context.getString(R.string.custom_subtitle_font_size))
+                extra.add(context.getString(R.string.custom_subtitle_stroke_color))
+                extra.add(context.getString(R.string.custom_subtitle_stroke_width))
+                extra.add(context.getString(R.string.custom_subtitle_offset))
             }
 
             "home_filter" -> {
-                extra.add(XposedInit.moduleRes.getString(R.string.apply_to_relate_title))
-                extra.add(XposedInit.moduleRes.getString(R.string.hide_low_play_count_recommend_title))
-                extra.add(XposedInit.moduleRes.getString(R.string.hide_low_play_count_recommend_summary))
-                extra.add(XposedInit.moduleRes.getString(R.string.hide_short_duration_recommend_title))
-                extra.add(XposedInit.moduleRes.getString(R.string.hide_long_duration_recommend_title))
-                extra.add(XposedInit.moduleRes.getString(R.string.hide_duration_recommend_summary))
-                extra.add(XposedInit.moduleRes.getString(R.string.keywords_filter_recommend_summary))
+                extra.add(context.getString(R.string.apply_to_relate_title))
+                extra.add(context.getString(R.string.hide_low_play_count_recommend_title))
+                extra.add(context.getString(R.string.hide_low_play_count_recommend_summary))
+                extra.add(context.getString(R.string.hide_short_duration_recommend_title))
+                extra.add(context.getString(R.string.hide_long_duration_recommend_title))
+                extra.add(context.getString(R.string.hide_duration_recommend_summary))
+                extra.add(context.getString(R.string.keywords_filter_recommend_summary))
             }
 
             "customize_bottom_bar" -> {
@@ -187,27 +182,19 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             }
 
             "customize_dynamic" -> {
-                extra.add(XposedInit.moduleRes.getString(R.string.customize_dynamic_prefer_video_tab))
-                extra.add(XposedInit.moduleRes.getString(R.string.purify_city_title))
-                extra.add(XposedInit.moduleRes.getString(R.string.purify_campus_title))
-                extra.add(XposedInit.moduleRes.getString(R.string.customize_dynamic_all_rm_topic_title))
-                extra.add(XposedInit.moduleRes.getString(R.string.customize_dynamic_all_rm_up_title))
-                extra.add(XposedInit.moduleRes.getString(R.string.customize_dynamic_video_rm_up_title))
-                extra.add(XposedInit.moduleRes.getString(R.string.customize_dynamic_filter_apply_to_video))
-                extra.add(XposedInit.moduleRes.getString(R.string.customize_dynamic_rm_blocked_title))
-                extra.addAll(XposedInit.moduleRes.getStringArray(R.array.dynamic_entries))
+                extra.add(context.getString(R.string.customize_dynamic_prefer_video_tab))
+                extra.add(context.getString(R.string.purify_city_title))
+                extra.add(context.getString(R.string.purify_campus_title))
+                extra.add(context.getString(R.string.customize_dynamic_all_rm_topic_title))
+                extra.add(context.getString(R.string.customize_dynamic_all_rm_up_title))
+                extra.add(context.getString(R.string.customize_dynamic_video_rm_up_title))
+                extra.add(context.getString(R.string.customize_dynamic_filter_apply_to_video))
+                extra.add(context.getString(R.string.customize_dynamic_rm_blocked_title))
+                extra.addAll(context.resources.getStringArray(R.array.dynamic_entries))
             }
 
             "pref_import", "pref_export" -> {
-                extra.add(XposedInit.moduleRes.getString(R.string.pref_backup))
-            }
-
-            "half_screen_quality" -> {
-                extra.addAll(XposedInit.moduleRes.getStringArray(R.array.half_screen_quality_entries))
-            }
-
-            "full_screen_quality" -> {
-                extra.addAll(XposedInit.moduleRes.getStringArray(R.array.full_screen_quality_entries))
+                extra.add(context.getString(R.string.pref_backup))
             }
 
             else -> false
@@ -227,7 +214,7 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
 
         private fun checkUposServer() {
             val currentServer = prefs.getString("upos_host", null).orEmpty()
-            val serverList = XposedInit.moduleRes.getStringArray(R.array.upos_values)
+            val serverList = context.resources.getStringArray(R.array.upos_values)
             if (currentServer !in serverList) {
                 scope.launch(Dispatchers.IO) {
                     val defaultServer =
@@ -238,10 +225,10 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
         }
 
         private fun checkUpdate() {
-            val url = URL(XposedInit.moduleRes.getString(R.string.version_url))
+            val url = URL(context.getString(R.string.version_url))
             scope.launch {
                 val result = fetchJson(url) ?: return@launch
-                val newestVer = result.optString("tag_name").removePrefix("v").ifEmpty { result.optString("name").removePrefix("v") }
+                val newestVer = result.optString("name")
                 val versionName = BuildConfig.VERSION_NAME
                 if (newestVer.isNotEmpty() && versionName != newestVer) {
                     searchItems.forEach { it.restore() }
@@ -249,12 +236,9 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
                     (findPreference("about") as PreferenceCategory).addPreference(
                         Preference(activity).apply {
                             key = "update"
-                            title = XposedInit.moduleRes.getString(R.string.update_title)
-                            summary = result.optString("body").lineSequence()
-                                .firstOrNull { it.isNotBlank() }
-                                ?.trimStart('#', ' ')
-                                .orEmpty()
-                                .ifEmpty { XposedInit.moduleRes.getString(R.string.update_summary) }
+                            title = context.getString(R.string.update_title)
+                            summary = result.optString("body").substringAfterLast("更新日志\r\n")
+                                .ifEmpty { context.getString(R.string.update_summary) }
                             onPreferenceClickListener = this@PrefsFragment
                             order = 1
                         })
@@ -265,9 +249,6 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
 
         private fun checkCompatibleVersion() {
             val versionCode = getVersionCode(packageName)
-            var supportMusicNotificationHook = versionCode >= 7500300 &&
-                    // from bilibili
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Build.MANUFACTURER.lowercase().equals("huawei")
             var supportCustomizeTab = true
             val supportFullSplash = try {
                 instance.splashInfoClass?.getMethod("getMode") != null
@@ -278,6 +259,9 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             var supportDrawer = instance.homeUserCenterClass != null
             var supportDrawerStyle = true
             var supportAddTag = true
+            val supportMusicNotification = versionCode >= 7500300 &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                !Build.MANUFACTURER.lowercase().equals("huawei")
             var supportCustomTheme = true
             when (platform) {
                 "android_hd" -> {
@@ -301,15 +285,6 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             }
             if (!supportFullSplash) {
                 disablePreference("full_splash")
-            }
-            if (!supportMusicNotificationHook) {
-                if (versionCode >= 7500300) {
-                    disablePreference(
-                            "music_notification",
-                            XposedInit.moduleRes.getString(R.string.os_not_support))
-                } else {
-                    disablePreference("music_notification")
-                }
             }
             if (!supportMain) {
                 disablePreference("main_func", "Android O以下系统不支持64位Xpatch版，请使用32位版")
@@ -335,19 +310,22 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             if (!supportDownloadThread) {
                 disablePreference("custom_download_thread")
             }
+            if (!supportMusicNotification) {
+                disablePreference("music_notification")
+            }
+            if (!supportCustomTheme) {
+                disablePreference("custom_theme")
+            }
             if (!supportAddTag) {
                 disablePreference("add_bangumi")
                 disablePreference("add_korea")
                 disablePreference("add_movie")
             }
-            if (!supportCustomTheme) {
-                disablePreference("custom_theme")
-            }
         }
 
         private fun disablePreference(
             name: String,
-            message: String = XposedInit.moduleRes.getString(R.string.not_support)
+            message: String = context.getString(R.string.not_support)
         ) {
             findPreference(name)?.run {
                 isEnabled = false
@@ -496,7 +474,7 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
         }
 
         private fun onUpdateClick(): Boolean {
-            val uri = Uri.parse(XposedInit.moduleRes.getString(R.string.update_url))
+            val uri = Uri.parse(context.getString(R.string.update_url))
             val intent = Intent(Intent.ACTION_VIEW, uri)
             startActivity(intent)
             return true
@@ -527,7 +505,7 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
                     }
                 }
                 setNegativeButton("获取公共解析服务器") { _, _ ->
-                    val uri = Uri.parse(XposedInit.moduleRes.getString(R.string.server_url))
+                    val uri = Uri.parse(context.getString(R.string.server_url))
                     val intent = Intent(Intent.ACTION_VIEW, uri)
                     startActivity(intent)
                 }
@@ -547,14 +525,14 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
                         seekBar: SeekBar?, progress: Int, fromUser: Boolean
                     ) {
                         tvHint.text =
-                            XposedInit.moduleRes.getString(R.string.danmaku_filter_weight_hint, progress)
+                            context.getString(R.string.danmaku_filter_weight_hint, progress)
                     }
 
                     override fun onStartTrackingTouch(seekBar: SeekBar?) {}
                     override fun onStopTrackingTouch(seekBar: SeekBar?) {}
                 })
                 val current = prefs.getInt("danmaku_filter_weight", 0)
-                tvHint.text = XposedInit.moduleRes.getString(R.string.danmaku_filter_weight_hint, current)
+                tvHint.text = context.getString(R.string.danmaku_filter_weight_hint, current)
                 seekBar.progress = current
                 setTitle(R.string.danmaku_filter_title)
                 setNegativeButton(android.R.string.cancel, null)
@@ -613,7 +591,7 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
                     if (it.isEmpty() || ids.contains(it)) return@forEach
                     bottomItems.add(JsonHook.BottomItem("未知", null, it, false))
                 }
-                setTitle(XposedInit.moduleRes.getString(R.string.customize_bottom_bar_title))
+                setTitle(context.getString(R.string.customize_bottom_bar_title))
                 setPositiveButton(android.R.string.ok) { _, _ ->
                     val hideItems = mutableSetOf<String>()
                     bottomItems.forEach {
@@ -718,7 +696,7 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
                 return true
             }
             AlertDialog.Builder(activity)
-                .setTitle(XposedInit.moduleRes.getString(R.string.share_log_title))
+                .setTitle(context.getString(R.string.share_log_title))
                 .setItems(arrayOf("log.txt", "old_log.txt (崩溃相关发这个)")) { _, which ->
                     val toShareLog = if (which == 0) logFile else oldLogFile
                     if (toShareLog.exists()) {
@@ -733,7 +711,7 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
                             putExtra(Intent.EXTRA_STREAM, uri)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             setDataAndType(uri, "text/log")
-                        }, XposedInit.moduleRes.getString(R.string.share_log_title)))
+                        }, context.getString(R.string.share_log_title)))
                     } else {
                         Log.toast("日志文件不存在", force = true)
                     }
@@ -750,7 +728,7 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
                     if (it.isEmpty() || ids.contains(it)) return@forEach
                     JsonHook.drawerItems.add(JsonHook.BottomItem("未知", null, it, false))
                 }
-                setTitle(XposedInit.moduleRes.getString(R.string.customize_drawer_title))
+                setTitle(context.getString(R.string.customize_drawer_title))
                 setPositiveButton(android.R.string.ok) { _, _ ->
                     val hideItems = mutableSetOf<String>()
                     JsonHook.drawerItems.forEach {
@@ -782,7 +760,7 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             tv.setText(sPrefs.getString("custom_link", ""))
             tv.hint = "bilibili://user_center/vip"
             AlertDialog.Builder(activity).run {
-                setTitle(XposedInit.moduleRes.getString(R.string.custom_link_summary))
+                setTitle(context.getString(R.string.custom_link_summary))
                 setView(tv)
                 setPositiveButton(android.R.string.ok) { _, _ ->
                     if (tv.text.toString().startsWith("bilibili://")) {
@@ -870,7 +848,6 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             }.show()
             return true
         }
-
         private fun onCopyAccessKeyClick(): Boolean {
             val manager = context.getSystemService(ClipboardManager::class.java)
 
@@ -886,12 +863,12 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
                     "ad" to "广告（推荐勾选）",
                     "short" to "短剧（推荐勾选）",
                     "shopping" to "购物（推荐勾选）",
-                    "tv" to "电视剧（强烈不推荐勾选，此处仅为视频同款电视剧，勾选后将无法见带有此标签视频！",
+                    "tv" to "电视剧（强烈不推荐勾选，此处仅为视频同款电视剧，勾选后将无法见带有此标签视频！）",
                     "doc" to "纪录片（强烈不推荐勾选，此处仅为视频同款纪录片，勾选后将无法见带有此标签视频！）",
                     "ent" to "娱乐（强烈不推荐勾选，此处仅为视频同款内容，勾选后将无法见带有此标签视频！）",
                     "movie" to "电影（强烈不推荐勾选，此处仅为视频同款电影，勾选后将无法见带有此标签视频！）",
-                    "music" to "音乐（强烈不推荐勾选，此处仅为视频同款音乐，勾选后将无法看见带有此标签视频！",
-                    "topic" to "话题（强烈不推荐勾选，此处仅为视频相关话题，勾选后将无法看见带有此标签视频！",
+                    "music" to "音乐（强烈不推荐勾选，此处仅为视频同款音乐，勾选后将无法看见带有此标签视频！）",
+                    "topic" to "话题（强烈不推荐勾选，此处仅为视频相关话题，勾选后将无法看见带有此标签视频！）",
                 )
 
                 val prefKey = "purify_story_video_ad_tags"
@@ -906,7 +883,7 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
 
                 val blockedCount = sPrefs.getInt("purify_story_video_ad_blocked_count", 0)
 
-                setTitle(XposedInit.moduleRes.getString(R.string.purify_story_video_ad_title) + "（累计拦截 $blockedCount 条）")
+                setTitle(context.getString(R.string.purify_story_video_ad_title) + "（累计拦截 $blockedCount 条）")
                 setPositiveButton(context.getString(android.R.string.ok)) { _, _ ->
                     val selected = mutableSetOf<String>()
                     for (i in keys.indices) {
@@ -957,26 +934,17 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
                 }
                 setView(view)
                 show()
-
             }
             return true
         }
 
-        private fun onQualityClick(
-            key: String, titleRes: Int, entriesRes: Int, valuesRes: Int
-        ): Boolean {
-            val entries = XposedInit.moduleRes.getStringArray(entriesRes)
-            val values = XposedInit.moduleRes.getStringArray(valuesRes)
-            val current = prefs.getString(key, "0")
-            val checked = values.indexOf(current).coerceAtLeast(0)
-            AlertDialog.Builder(activity).apply {
-                setTitle(XposedInit.moduleRes.getString(titleRes))
-                setSingleChoiceItems(entries, checked) { dialog, which ->
-                    prefs.edit().putString(key, values[which]).apply()
-                    dialog.dismiss()
-                }
-                setNegativeButton(android.R.string.cancel, null)
-            }.show()
+        private fun onInfoBottomTabEntryClick(): Boolean {
+            val pref = findPreference("info_bottom_tab_entry") ?: return false
+            AlertDialog.Builder(activity)
+                .setTitle(pref.title)
+                .setMessage(pref.summary)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
             return true
         }
 
@@ -1003,18 +971,7 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             "copy_access_key" -> onCopyAccessKeyClick()
             "purify_story_video_ad" -> onPurifyStoryVideoAdClick()
             "long_press_speed" -> onLongPressSpeedClick()
-            "half_screen_quality" -> onQualityClick(
-                "half_screen_quality",
-                R.string.half_screen_quality_title,
-                R.array.half_screen_quality_entries,
-                R.array.half_screen_quality_values
-            )
-            "full_screen_quality" -> onQualityClick(
-                "full_screen_quality",
-                R.string.full_screen_quality_title,
-                R.array.full_screen_quality_entries,
-                R.array.full_screen_quality_values
-            )
+            "info_bottom_tab_entry" -> onInfoBottomTabEntryClick()
             else -> false
         }
     }
@@ -1091,7 +1048,7 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             val endIdx = startIdx + hint.hint.length
             if (endIdx > length) return this
             val flags = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-            val hintColor = XposedInit.moduleRes.getColor(R.color.text_search_hint, null)
+            val hintColor = preference.context.getColor(R.color.text_search_hint)
             val colorSpan = ForegroundColorSpan(hintColor)
             val boldSpan = StyleSpan(Typeface.BOLD)
             return SpannableStringBuilder(this).apply {
@@ -1208,32 +1165,18 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             }
         }
 
-        /** 给新的 Material 设置界面复用：同步保存 PreferenceManager 里的改动。 */
-        @JvmStatic
-        fun savePreferenceManager(preferenceManager: PreferenceManager) {
-            preferenceManager.forceSavePreference()
-        }
-
         fun show(context: Context) {
-            // 入口统一走这里：优先展示 Material Design 3 新界面，
-            // 任何异常（如模块资源未更新）都回退到旧版对话框，保证可用性。
-            if (context is Activity) {
-                try {
-                    MaterialSettingsDialog.show(context)
-                    return
-                } catch (e: Throwable) {
-                    Log.e("Material settings failed, fallback to legacy dialog: $e")
-                }
-            }
             try {
                 SettingDialog(context).show()
-            } catch (e: Resources.NotFoundException) {
-                AlertDialog.Builder(context)
-                    .setTitle("需要重启")
-                    .setMessage("哔哩漫游更新了")
-                    .setPositiveButton("重启") { _, _ ->
-                        restartApplication(context as Activity)
-                    }.show()
+            } catch (e: Exception) {
+                if (context is Activity) {
+                    AlertDialog.Builder(context)
+                        .setTitle("需要重启")
+                        .setMessage("哔哩漫游更新了")
+                        .setPositiveButton("重启") { _, _ ->
+                            restartApplication(context)
+                        }.show()
+                } else throw e
             }
         }
 
