@@ -32,6 +32,8 @@
     <string name="setting_category">设置</string>
     <string name="mini_program_title">去你大爷的小程序</string>
     <string name="mini_program_summary">不再以小程序的方式分享到QQ或者微信（同时复制分享链接变为av号）</string>
+    <string name="auto_check_update_title">自动检查更新</string>
+    <string name="auto_check_update_summary">启动时自动检查模块新版本（约 12 小时一次）</string>
     <string name="update_title">更新</string>
     <string name="update_summary">点击打开最新版下载地址</string>
     <string name="group_title">QQ频道</string>
@@ -135,6 +137,8 @@
     <string name="force_th_comment_summary">强制开启串台的泰区评论弹幕（仅调试使用）</string>
     <string name="share_log_title">分享日志</string>
     <string name="share_log_summary">可能在旧版无效</string>
+    <string name="feature_check_title">功能检测</string>
+    <string name="feature_check_summary">查看各功能在当前 B 站版本是否适配、是否生效</string>
     <string name="clear_hook_cache_title">清除hook缓存</string>
     <string name="clear_hook_cache_summary">下次打开哔哩哔哩时强制重新扫描hook信息</string>
     <string name="replace_story_video_title">替换竖版视频</string>

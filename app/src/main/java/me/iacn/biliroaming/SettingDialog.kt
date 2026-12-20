@@ -80,8 +80,21 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
                 Context.MODE_MULTI_PROCESS
             )
             if (!prefs.getBoolean("hidden", false)) {
-                val hiddenGroup = findPreference("hidden_group") as PreferenceCategory
-                preferenceScreen.removePreference(hiddenGroup)
+                // 先移除所有依赖 hidden 的偏好，再移除 hidden 开关所在分组。
+                // 否则如果 XML 里有游离在分组外、依赖 hidden 的偏好，移除 hidden 时
+                // Android 会抛 IllegalStateException: Dependency "hidden" not found。
+                val dependents = mutableListOf<Pair<PreferenceGroup, Preference>>()
+                fun collectHiddenDependents(group: PreferenceGroup) {
+                    for (i in 0 until group.preferenceCount) {
+                        val pref = group.getPreference(i)
+                        if (pref.dependency == "hidden") dependents.add(group to pref)
+                        if (pref is PreferenceGroup) collectHiddenDependents(pref)
+                    }
+                }
+                collectHiddenDependents(preferenceScreen)
+                dependents.forEach { (group, pref) -> group.removePreference(pref) }
+                val hiddenGroup = findPreference("hidden_group") as? PreferenceCategory
+                if (hiddenGroup != null) preferenceScreen.removePreference(hiddenGroup)
             }
             findPreference("version")?.summary = BuildConfig.VERSION_NAME
             findPreference("version")?.onPreferenceClickListener = this
@@ -111,6 +124,7 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             findPreference("purify_story_video_ad")?.onPreferenceClickListener = this
             findPreference("long_press_speed")?.onPreferenceClickListener = this
             findPreference("info_bottom_tab_entry")?.onPreferenceClickListener = this
+            findPreference("feature_check")?.onPreferenceClickListener = this
             checkCompatibleVersion()
             searchItems = retrieve(preferenceScreen)
             checkUpdate()
@@ -228,9 +242,10 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             val url = URL(context.getString(R.string.version_url))
             scope.launch {
                 val result = fetchJson(url) ?: return@launch
-                val newestVer = result.optString("name")
+                val newestVer = result.optString("tag_name").ifEmpty { result.optString("name") }
                 val versionName = BuildConfig.VERSION_NAME
-                if (newestVer.isNotEmpty() && versionName != newestVer) {
+                fun normalize(v: String) = v.removePrefix("v").removePrefix("Ultra")
+                if (newestVer.isNotEmpty() && normalize(versionName) != normalize(newestVer)) {
                     searchItems.forEach { it.restore() }
                     findPreference("version").summary = "${versionName}（最新版$newestVer）"
                     (findPreference("about") as PreferenceCategory).addPreference(
@@ -948,6 +963,11 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             return true
         }
 
+        private fun onFeatureCheckClick(): Boolean {
+            FeatureCheckDialog.show(activity)
+            return true
+        }
+
         @Deprecated("Deprecated in Java")
         override fun onPreferenceClick(preference: Preference) = when (preference.key) {
             "version" -> onVersionClick()
@@ -972,6 +992,7 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             "purify_story_video_ad" -> onPurifyStoryVideoAdClick()
             "long_press_speed" -> onLongPressSpeedClick()
             "info_bottom_tab_entry" -> onInfoBottomTabEntryClick()
+            "feature_check" -> onFeatureCheckClick()
             else -> false
         }
     }
@@ -1126,6 +1147,12 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
                 if (textView.textColors.defaultColor == -13816531)
                     textView.setTextColor(Color.GRAY)
             }
+            val pref = param.thisObject as? Preference ?: return@hookAfterMethod
+            if (pref.key == "author" && param.result is ViewGroup) {
+                val summary = (param.result as ViewGroup)
+                    .findViewById<TextView>(android.R.id.summary)
+                summary?.isSingleLine = false
+            }
         }
 
         setView(getContentView(prefsFragment))
@@ -1169,10 +1196,11 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             try {
                 SettingDialog(context).show()
             } catch (e: Exception) {
+                Log.e(e)
                 if (context is Activity) {
                     AlertDialog.Builder(context)
                         .setTitle("需要重启")
-                        .setMessage("哔哩漫游更新了")
+                        .setMessage("哔哩漫游更新了\n\n${e.javaClass.simpleName}: ${e.message}")
                         .setPositiveButton("重启") { _, _ ->
                             restartApplication(context)
                         }.show()

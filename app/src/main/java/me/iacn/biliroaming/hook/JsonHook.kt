@@ -14,6 +14,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class JsonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
     companion object {
+        /** 功能检测里的 Hook 标签（须与类 simpleName 一致） */
+        const val TAG = "JsonHook"
+
         val bottomItems = mutableListOf<BottomItem>()
         val drawerItems = mutableListOf<BottomItem>()
 
@@ -555,8 +558,10 @@ class JsonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
 
         Log.d("[LivePurify] 视图层净化启用：${purifyIds.size} 个 id，${purifyClasses.size} 个类")
 
-        hookPurifyLifecycle()
-        hookPurifyWindowAddView()
+        FeatureTracker.withTag(TAG) {
+            hookPurifyLifecycle()
+            hookPurifyWindowAddView()
+        }
     }
 
     private fun applyPurifyRule(key: String) {
@@ -601,7 +606,7 @@ class JsonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
         if (inLiveRoom && liveActivityRef?.get() === activity) return
         inLiveRoom = true
         liveActivityRef = WeakReference(activity)
-        installPurifyHooks()
+        FeatureTracker.withTag(TAG) { installPurifyHooks() }
         // 直播间是分帧 inflate 的，多扫几个时间点，晚出现的浮层也能被藏掉
         listOf(300L, 800L, 1500L, 3000L, 6000L, 10000L).forEach { delay ->
             uiHandler.postDelayed({
@@ -643,6 +648,7 @@ class JsonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
     private fun purifyHide(view: View) {
         if (view.visibility == View.GONE) return
         if (!purifyMatches(view)) return
+        FeatureTracker.hit(TAG)
         runCatching {
             purifying = true
             view.visibility = View.GONE
@@ -662,6 +668,7 @@ class JsonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                         if (param.args[0] as? Int != View.VISIBLE) return
                         val view = param.thisObject as? View ?: return
                         if (!purifyMatches(view)) return
+                        FeatureTracker.hit(TAG)
                         runCatching {
                             purifying = true
                             view.visibility = View.GONE

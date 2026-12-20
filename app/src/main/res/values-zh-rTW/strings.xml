@@ -32,6 +32,8 @@
     <string name="setting_category">設定</string>
     <string name="mini_program_title">去你大爺的小程式</string>
     <string name="mini_program_summary">不再以小程式的方式分享到QQ或者微信（同時複製分享連結變為av號）</string>
+    <string name="auto_check_update_title">自動檢查更新</string>
+    <string name="auto_check_update_summary">啟動時自動檢查模組新版本（約 12 小時一次）</string>
     <string name="update_title">更新</string>
     <string name="update_summary">點擊打開最新版下載網址</string>
     <string name="group_title">QQ頻道</string>
@@ -133,6 +135,8 @@
     <string name="force_th_comment_summary">強制開啟串台的泰區評論彈幕（僅除錯使用）</string>
     <string name="share_log_title">分享日誌</string>
     <string name="share_log_summary">可能在舊版無效</string>
+    <string name="feature_check_title">功能檢測</string>
+    <string name="feature_check_summary">查看各功能在目前 B 站版本是否適配、是否生效</string>
     <string name="replace_story_video_title">取代豎版影片</string>
     <string name="replace_story_video_summary">取代豎版影片為正常影片</string>
     <string name="customize_drawer_title">自訂我的頁面</string>

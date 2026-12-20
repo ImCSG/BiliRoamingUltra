@@ -558,8 +558,6 @@
             android:dependency="hidden"
             android:key="block_video_comment"
             android:title="@string/block_video_comment_title" />
-    </PreferenceCategory>
-
         <SwitchPreference
             android:dependency="hidden"
             android:defaultValue="true"
@@ -618,6 +616,7 @@
             android:summary="@string/fake_non_multiwindow_summary"
             android:title="@string/fake_non_multiwindow_title"
         />
+    </PreferenceCategory>
     <PreferenceCategory android:title="@string/setting_category">
         <SwitchPreference
             android:defaultValue="true"
@@ -633,6 +632,11 @@
             android:key="share_log"
             android:summary="@string/share_log_summary"
             android:title="@string/share_log_title" />
+
+        <Preference
+            android:key="feature_check"
+            android:summary="@string/feature_check_summary"
+            android:title="@string/feature_check_title" />
     </PreferenceCategory>
 
     <PreferenceCategory
@@ -642,6 +646,12 @@
         <Preference
             android:key="version"
             android:title="@string/version" />
+
+        <CheckBoxPreference
+            android:defaultValue="true"
+            android:key="auto_check_update"
+            android:summary="@string/auto_check_update_summary"
+            android:title="@string/auto_check_update_title" />
 
         <Preference
             android:key="author"

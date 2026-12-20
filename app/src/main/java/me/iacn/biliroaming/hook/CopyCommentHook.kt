@@ -25,6 +25,9 @@ class CopyCommentHook(classLoader: ClassLoader) : BaseHook(classLoader) {
     private companion object {
         /** 同一菜单项的重复 dispatch 去重窗口（毫秒） */
         private const val DISPATCH_DEDUPE_MS = 500L
+
+        /** 功能检测里的 Hook 标签（须与类 simpleName 一致） */
+        const val TAG = "CopyCommentHook"
     }
 
     override fun startHook() {
@@ -37,9 +40,11 @@ class CopyCommentHook(classLoader: ClassLoader) : BaseHook(classLoader) {
         // 新菜单分发方法的查找涉及类枚举，耗时较大，移到后台线程避免阻塞启动
         Thread({
             val start = System.currentTimeMillis()
-            hookNewMenuDispatch()
-            hookNewMenuDialog()
-            hookComposeMoreMenu()
+            FeatureTracker.withTag(TAG) {
+                hookNewMenuDispatch()
+                hookNewMenuDialog()
+                hookComposeMoreMenu()
+            }
             Log.d("new comment menu dispatch hook took ${System.currentTimeMillis() - start}ms")
         }, "BiliRoaming-CopyComment").start()
     }
@@ -60,9 +65,10 @@ class CopyCommentHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         super.afterHookedMethod(param)
+                        FeatureTracker.hit(TAG)
                         showCopyDialog((param.args.getOrNull(2) as? View)?.context)
                     }
-                })
+                }).also { FeatureTracker.onInstalled() }
         }.onFailure { e ->
             // 区分"类不存在（正常降级）"和"挂钩真实出错"，否则真异常会被伪装成 not found。
             // 注意：Xposed 抛的是 XposedHelpers$ClassNotFoundError（继承 Error 而非 Exception），
@@ -71,6 +77,7 @@ class CopyCommentHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 Log.d("legacy comment menu holder not found, skipping")
             } else {
                 Log.e("legacy comment menu holder hook failed: $e")
+                FeatureTracker.onFailed(e)
             }
         }
     }
@@ -173,18 +180,20 @@ class CopyCommentHook(classLoader: ClassLoader) : BaseHook(classLoader) {
         runCatching {
             XposedHelpers.findAndHookMethod(
                 clazz, "onViewCreated", View::class.java, android.os.Bundle::class.java, hooker
-            )
+            ).also { FeatureTracker.onInstalled() }
             debugLog("dialog onViewCreated hooked")
         }.onFailure { e ->
             Log.e("comment menu dialog onViewCreated hook failed: $e")
             debugLog("dialog onViewCreated hook failed: $e")
+            FeatureTracker.onFailed(e)
         }
         runCatching {
-            XposedHelpers.findAndHookMethod(clazz, "hf", hooker)
+            XposedHelpers.findAndHookMethod(clazz, "hf", hooker).also { FeatureTracker.onInstalled() }
             debugLog("dialog hf hooked")
         }.onFailure { e ->
             Log.d("comment menu dialog hf hook skipped: $e")
             debugLog("dialog hf hook skipped: $e")
+            FeatureTracker.onFailed(e)
         }
     }
 
@@ -384,6 +393,7 @@ class CopyCommentHook(classLoader: ClassLoader) : BaseHook(classLoader) {
             debugLog("showCopyDialog: no Activity context")
             return
         }
+        FeatureTracker.hit(TAG)
         debugLog("showCopyDialog: showing, textLen=${txt.length}")
         AlertDialog.Builder(dialogContext, getResId("AppTheme.Dialog.Alert", "style"))
             .run {

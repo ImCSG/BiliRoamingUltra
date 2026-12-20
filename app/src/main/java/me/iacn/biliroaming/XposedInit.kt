@@ -47,6 +47,15 @@ class XposedInit : IXposedHookLoadPackage, IXposedHookZygoteInit {
             Application::class.java
         ) { param ->
             // Hook main process and download process
+            FeatureTracker.reset()
+            // 未接受使用承诺：只挂主进程的承诺输入弹窗，其余功能 hook 一律不装
+            if (!PledgeGate.isAccepted()) {
+                if (!lpparam.processName.contains(":")) {
+                    Log.d("Pledge not accepted, showing pledge dialog")
+                    PledgeGate.install()
+                }
+                return@hookBeforeMethod
+            }
             when {
                 !lpparam.processName.contains(":") -> {
                     val hooksBeginAt = android.os.SystemClock.elapsedRealtime()
@@ -152,6 +161,8 @@ class XposedInit : IXposedHookLoadPackage, IXposedHookZygoteInit {
                     startHook { StoryPlayerAdHook(lpparam.classLoader) }
                     startHook { LongPressSpeed(lpparam.classLoader) }
                     }
+                    // 自动检查更新（异步，不阻塞启动）
+                    runCatching { AutoUpdateChecker.checkIfNeeded() }.onFailure { Log.e(it) }
                     Log.d("HookTime: 全部 hook 安装耗时 = " + (android.os.SystemClock.elapsedRealtime() - hooksBeginAt) + "ms")
                 }
 
@@ -185,16 +196,19 @@ class XposedInit : IXposedHookLoadPackage, IXposedHookZygoteInit {
     }
 
 private fun startHook(hookerCreater: () -> BaseHook) {
+    var tag = ""
     try {
         val beginAt = android.os.SystemClock.elapsedRealtime()
         val hooker = hookerCreater()
         hookers.add(hooker)
-        hooker.startHook()
+        tag = hooker.javaClass.simpleName
+        FeatureTracker.withTag(tag) { hooker.startHook() }
         val cost = android.os.SystemClock.elapsedRealtime() - beginAt
         if (cost >= 10L) {
-            Log.d("HookTime: ${hooker.javaClass.simpleName} = ${cost}ms")
+            Log.d("HookTime: ${tag} = ${cost}ms")
         }
     } catch (e: Throwable) {
+            FeatureTracker.failed(tag, e)
             Log.e(e)
             Log.toast("出现错误\n${e.message}\n部分功能可能失效。${e.stackTrace.joinToString("\n")}")
         }
@@ -208,8 +222,9 @@ private fun startHook(hookerCreater: () -> BaseHook) {
     private fun startLateHook() {
         hookers.forEach {
             try {
-                it.lateInitHook()
+                FeatureTracker.withTag(it.javaClass.simpleName) { it.lateInitHook() }
             } catch (e: Throwable) {
+                FeatureTracker.failed(it.javaClass.simpleName, e)
                 Log.e(e)
                 Log.toast("出现错误\n${e.message}\n部分功能可能失效。${e.stackTrace.joinToString("\n")}")
             }

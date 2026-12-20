@@ -22,22 +22,26 @@ typealias Replacer = (MethodHookParam) -> Any?
 typealias Hooker = (MethodHookParam) -> Unit
 
 fun Class<*>.hookMethod(method: String?, vararg args: Any?) = try {
-    findAndHookMethod(this, method, *args)
+    findAndHookMethod(this, method, *args).also { FeatureTracker.onInstalled() }
 } catch (e: NoSuchMethodError) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     null
 } catch (e: ClassNotFoundError) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     null
 } catch (e: ClassNotFoundException) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     null
 }
 
 fun Member.hookMethod(callback: XC_MethodHook) = try {
-    hookMethod(this, callback)
+    hookMethod(this, callback).also { FeatureTracker.onInstalled() }
 } catch (e: Throwable) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     null
 }
 
@@ -58,17 +62,29 @@ inline fun MethodHookParam.callReplacer(crossinline replacer: Replacer) = try {
 
 inline fun Member.replaceMethod(crossinline replacer: Replacer) =
     hookMethod(object : XC_MethodReplacement() {
-        override fun replaceHookedMethod(param: MethodHookParam) = param.callReplacer(replacer)
+        private val track = FeatureTracker.currentStats()
+        override fun replaceHookedMethod(param: MethodHookParam): Any? {
+            track?.hit()
+            return param.callReplacer(replacer)
+        }
     })
 
 inline fun Member.hookAfterMethod(crossinline hooker: Hooker) =
     hookMethod(object : XC_MethodHook() {
-        override fun afterHookedMethod(param: MethodHookParam) = param.callHooker(hooker)
+        private val track = FeatureTracker.currentStats()
+        override fun afterHookedMethod(param: MethodHookParam) {
+            track?.hit()
+            param.callHooker(hooker)
+        }
     })
 
 inline fun Member.hookBeforeMethod(crossinline hooker: (MethodHookParam) -> Unit) =
     hookMethod(object : XC_MethodHook() {
-        override fun beforeHookedMethod(param: MethodHookParam) = param.callHooker(hooker)
+        private val track = FeatureTracker.currentStats()
+        override fun beforeHookedMethod(param: MethodHookParam) {
+            track?.hit()
+            param.callHooker(hooker)
+        }
     })
 
 inline fun Class<*>.hookBeforeMethod(
@@ -76,7 +92,11 @@ inline fun Class<*>.hookBeforeMethod(
     vararg args: Any?,
     crossinline hooker: Hooker
 ) = hookMethod(method, *args, object : XC_MethodHook() {
-    override fun beforeHookedMethod(param: MethodHookParam) = param.callHooker(hooker)
+    private val track = FeatureTracker.currentStats()
+    override fun beforeHookedMethod(param: MethodHookParam) {
+        track?.hit()
+        param.callHooker(hooker)
+    }
 })
 
 inline fun Class<*>.hookAfterMethod(
@@ -84,7 +104,11 @@ inline fun Class<*>.hookAfterMethod(
     vararg args: Any?,
     crossinline hooker: Hooker
 ) = hookMethod(method, *args, object : XC_MethodHook() {
-    override fun afterHookedMethod(param: MethodHookParam) = param.callHooker(hooker)
+    private val track = FeatureTracker.currentStats()
+    override fun afterHookedMethod(param: MethodHookParam) {
+        track?.hit()
+        param.callHooker(hooker)
+    }
 })
 
 inline fun Class<*>.replaceMethod(
@@ -92,102 +116,164 @@ inline fun Class<*>.replaceMethod(
     vararg args: Any?,
     crossinline replacer: Replacer
 ) = hookMethod(method, *args, object : XC_MethodReplacement() {
-    override fun replaceHookedMethod(param: MethodHookParam) = param.callReplacer(replacer)
+    private val track = FeatureTracker.currentStats()
+    override fun replaceHookedMethod(param: MethodHookParam): Any? {
+        track?.hit()
+        return param.callReplacer(replacer)
+    }
 })
 
 fun Class<*>.hookAllMethods(methodName: String?, hooker: XC_MethodHook): Set<XC_MethodHook.Unhook> =
     try {
-        hookAllMethods(this, methodName, hooker)
+        hookAllMethods(this, methodName, hooker).also {
+            if (it.isEmpty()) {
+                FeatureTracker.onFailed(NoSuchMethodError("$this#$methodName"))
+            } else {
+                FeatureTracker.onInstalled(it.size)
+            }
+        }
     } catch (e: NoSuchMethodError) {
         Log.e(e)
+        FeatureTracker.onFailed(e)
         emptySet()
     } catch (e: ClassNotFoundError) {
         Log.e(e)
+        FeatureTracker.onFailed(e)
         emptySet()
     } catch (e: ClassNotFoundException) {
         Log.e(e)
+        FeatureTracker.onFailed(e)
         emptySet()
     }
 
 inline fun Class<*>.hookBeforeAllMethods(methodName: String?, crossinline hooker: Hooker) =
     hookAllMethods(methodName, object : XC_MethodHook() {
-        override fun beforeHookedMethod(param: MethodHookParam) = param.callHooker(hooker)
+        private val track = FeatureTracker.currentStats()
+        override fun beforeHookedMethod(param: MethodHookParam) {
+            track?.hit()
+            param.callHooker(hooker)
+        }
     })
 
 inline fun Class<*>.hookAfterAllMethods(methodName: String?, crossinline hooker: Hooker) =
     hookAllMethods(methodName, object : XC_MethodHook() {
-        override fun afterHookedMethod(param: MethodHookParam) = param.callHooker(hooker)
-
+        private val track = FeatureTracker.currentStats()
+        override fun afterHookedMethod(param: MethodHookParam) {
+            track?.hit()
+            param.callHooker(hooker)
+        }
     })
 
 inline fun Class<*>.replaceAllMethods(methodName: String?, crossinline replacer: Replacer) =
     hookAllMethods(methodName, object : XC_MethodReplacement() {
-        override fun replaceHookedMethod(param: MethodHookParam) = param.callReplacer(replacer)
+        private val track = FeatureTracker.currentStats()
+        override fun replaceHookedMethod(param: MethodHookParam): Any? {
+            track?.hit()
+            return param.callReplacer(replacer)
+        }
     })
 
 fun Class<*>.hookConstructor(vararg args: Any?) = try {
-    findAndHookConstructor(this, *args)
+    findAndHookConstructor(this, *args).also { FeatureTracker.onInstalled() }
 } catch (e: NoSuchMethodError) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     null
 } catch (e: ClassNotFoundError) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     null
 } catch (e: ClassNotFoundException) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     null
 }
 
 inline fun Class<*>.hookBeforeConstructor(vararg args: Any?, crossinline hooker: Hooker) =
     hookConstructor(*args, object : XC_MethodHook() {
-        override fun beforeHookedMethod(param: MethodHookParam) = param.callHooker(hooker)
+        private val track = FeatureTracker.currentStats()
+        override fun beforeHookedMethod(param: MethodHookParam) {
+            track?.hit()
+            param.callHooker(hooker)
+        }
     })
 
 inline fun Class<*>.hookAfterConstructor(vararg args: Any?, crossinline hooker: Hooker) =
     hookConstructor(*args, object : XC_MethodHook() {
-        override fun afterHookedMethod(param: MethodHookParam) = param.callHooker(hooker)
+        private val track = FeatureTracker.currentStats()
+        override fun afterHookedMethod(param: MethodHookParam) {
+            track?.hit()
+            param.callHooker(hooker)
+        }
     })
 
 inline fun Class<*>.replaceConstructor(vararg args: Any?, crossinline hooker: Hooker) =
     hookConstructor(*args, object : XC_MethodReplacement() {
-        override fun replaceHookedMethod(param: MethodHookParam) = param.callHooker(hooker)
+        private val track = FeatureTracker.currentStats()
+        override fun replaceHookedMethod(param: MethodHookParam): Any? {
+            track?.hit()
+            return param.callHooker(hooker)
+        }
     })
 
 fun Class<*>.hookAllConstructors(hooker: XC_MethodHook): Set<XC_MethodHook.Unhook> = try {
-    hookAllConstructors(this, hooker)
+    hookAllConstructors(this, hooker).also {
+        if (it.isEmpty()) {
+            FeatureTracker.onFailed(NoSuchMethodError("$this.<init>"))
+        } else {
+            FeatureTracker.onInstalled(it.size)
+        }
+    }
 } catch (e: NoSuchMethodError) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     emptySet()
 } catch (e: ClassNotFoundError) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     emptySet()
 } catch (e: ClassNotFoundException) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     emptySet()
 }
 
 inline fun Class<*>.hookAfterAllConstructors(crossinline hooker: Hooker) =
     hookAllConstructors(object : XC_MethodHook() {
-        override fun afterHookedMethod(param: MethodHookParam) = param.callHooker(hooker)
+        private val track = FeatureTracker.currentStats()
+        override fun afterHookedMethod(param: MethodHookParam) {
+            track?.hit()
+            param.callHooker(hooker)
+        }
     })
 
 inline fun Class<*>.hookBeforeAllConstructors(crossinline hooker: Hooker) =
     hookAllConstructors(object : XC_MethodHook() {
-        override fun beforeHookedMethod(param: MethodHookParam) = param.callHooker(hooker)
+        private val track = FeatureTracker.currentStats()
+        override fun beforeHookedMethod(param: MethodHookParam) {
+            track?.hit()
+            param.callHooker(hooker)
+        }
     })
 
 inline fun Class<*>.replaceAllConstructors(crossinline hooker: Hooker) =
     hookAllConstructors(object : XC_MethodReplacement() {
-        override fun replaceHookedMethod(param: MethodHookParam) = param.callHooker(hooker)
+        private val track = FeatureTracker.currentStats()
+        override fun replaceHookedMethod(param: MethodHookParam): Any? {
+            track?.hit()
+            return param.callHooker(hooker)
+        }
     })
 
 fun String.hookMethod(classLoader: ClassLoader, method: String?, vararg args: Any?) = try {
     findClass(classLoader).hookMethod(method, *args)
 } catch (e: ClassNotFoundError) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     null
 } catch (e: ClassNotFoundException) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     null
 }
 
@@ -200,9 +286,11 @@ inline fun String.hookBeforeMethod(
     findClass(classLoader).hookBeforeMethod(method, *args, hooker = hooker)
 } catch (e: ClassNotFoundError) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     null
 } catch (e: ClassNotFoundException) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     null
 }
 
@@ -215,9 +303,11 @@ inline fun String.hookAfterMethod(
     findClass(classLoader).hookAfterMethod(method, *args, hooker = hooker)
 } catch (e: ClassNotFoundError) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     null
 } catch (e: ClassNotFoundException) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     null
 }
 
@@ -230,9 +320,11 @@ inline fun String.replaceMethod(
     findClass(classLoader).replaceMethod(method, *args, replacer = replacer)
 } catch (e: ClassNotFoundError) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     null
 } catch (e: ClassNotFoundException) {
     Log.e(e)
+    FeatureTracker.onFailed(e)
     null
 }
 
@@ -407,9 +499,11 @@ inline fun XResources.hookLayout(
     id: Int,
     crossinline hooker: (XC_LayoutInflated.LayoutInflatedParam) -> Unit
 ) {
+    val track = FeatureTracker.currentStats()
     try {
         hookLayout(id, object : XC_LayoutInflated() {
             override fun handleLayoutInflated(liparam: LayoutInflatedParam) {
+                track?.hit()
                 try {
                     hooker(liparam)
                 } catch (e: Throwable) {
@@ -417,8 +511,10 @@ inline fun XResources.hookLayout(
                 }
             }
         })
+        FeatureTracker.onInstalled()
     } catch (e: Throwable) {
         Log.e(e)
+        FeatureTracker.onFailed(e)
     }
 }
 
