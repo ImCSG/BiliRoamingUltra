@@ -10,5 +10,6 @@
 
 源码来自 BiliRoaming 1.7.0：https://github.com/yujincheng08/BiliRoaming
 部分修复方案来自 BiliRoaming_next 1.7.5-fix：https://github.com/ltw253/BiliRoaming_next
+内置模块版方案来自 LSPatch：https://github.com/JingMatrix/LSPatch
 
-感谢 BiliRoaming 与 BiliRoaming_next 的作者和所有贡献者。
+感谢 BiliRoaming、BiliRoaming_next 与 LSPatch 的作者和所有贡献者。

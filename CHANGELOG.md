@@ -17,6 +17,10 @@
 - 取关加入限速（约 1.2~2.0 秒随机间隔），遇到 -352 风控时自动停止并提示剩余项，避免继续触发风控。
 - 新增崩溃日志记录（`/sdcard/Android/media/tv.danmaku.bili/crash.log` 与模块包名目录），便于排查闪退。
 
+### 其他
+
+- 提供哔哩哔哩 9.24.0 内置模块版，内置模块方案来自 [JingMatrix/LSPatch](https://github.com/JingMatrix/LSPatch)。
+
 ## Ultra 1.0.0
 
 首个公开版本：基于 BiliRoaming 1.7.0 源码适配哔哩哔哩 9.24.0。

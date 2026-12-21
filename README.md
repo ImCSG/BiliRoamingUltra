@@ -56,8 +56,9 @@ BiliRoamingUltra 基于 **BiliRoaming 1.7.0** 原版源码适配维护，当前�
 
 - 本项目源码来自 [yujincheng08/BiliRoaming](https://github.com/yujincheng08/BiliRoaming) 的 **1.7.0** 版本（原版哔哩漫游）。
 - 部分修复方案来自 [ltw253/BiliRoaming_next](https://github.com/ltw253/BiliRoaming_next) 的 **1.7.5-fix** 版本，详见其 [v1.7.5-fix 发布页](https://github.com/ltw253/BiliRoaming_next/releases/tag/v1.7.5-fix)。
+- 内置模块版（哔哩哔哩 9.24.0 内置 Ultra1.0.1）使用 [JingMatrix/LSPatch](https://github.com/JingMatrix/LSPatch) 打包制作。
 
-感谢 [BiliRoaming](https://github.com/yujincheng08/BiliRoaming) 的原作者与所有贡献者；感谢 [BiliRoaming_next](https://github.com/ltw253/BiliRoaming_next) 的维护者与贡献者，本项目的部分修复方案参考自他们的工作。也感谢 Logo 原出处 [哔哩哔哩漫游娘](https://www.weibo.com/p/230418139a6f1100102vlj6)。
+感谢 [BiliRoaming](https://github.com/yujincheng08/BiliRoaming) 的原作者与所有贡献者；感谢 [BiliRoaming_next](https://github.com/ltw253/BiliRoaming_next) 的维护者与贡献者，本项目的部分修复方案参考自他们的工作；感谢 [JingMatrix/LSPatch](https://github.com/JingMatrix/LSPatch) 的作者与贡献者提供内置模块方案。也感谢 Logo 原出处 [哔哩哔哩漫游娘](https://www.weibo.com/p/230418139a6f1100102vlj6)。
 
 # 许可证
 
