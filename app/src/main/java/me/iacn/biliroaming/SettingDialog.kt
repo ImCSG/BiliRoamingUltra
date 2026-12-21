@@ -124,6 +124,7 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             findPreference("purify_story_video_ad")?.onPreferenceClickListener = this
             findPreference("long_press_speed")?.onPreferenceClickListener = this
             findPreference("info_bottom_tab_entry")?.onPreferenceClickListener = this
+            findPreference("follow_manage_in_app")?.onPreferenceClickListener = this
             findPreference("feature_check")?.onPreferenceClickListener = this
             checkCompatibleVersion()
             searchItems = retrieve(preferenceScreen)
@@ -968,6 +969,12 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             return true
         }
 
+        private fun onFollowManageClick(): Boolean {
+            val act = activity ?: return false
+            FollowManageHost.show(act)
+            return true
+        }
+
         @Deprecated("Deprecated in Java")
         override fun onPreferenceClick(preference: Preference) = when (preference.key) {
             "version" -> onVersionClick()
@@ -992,6 +999,7 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             "purify_story_video_ad" -> onPurifyStoryVideoAdClick()
             "long_press_speed" -> onLongPressSpeedClick()
             "info_bottom_tab_entry" -> onInfoBottomTabEntryClick()
+            "follow_manage_in_app" -> onFollowManageClick()
             "feature_check" -> onFeatureCheckClick()
             else -> false
         }

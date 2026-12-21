@@ -13,6 +13,11 @@
             android:summary="@string/setting_summary"
             android:title="@string/setting_title" />
 
+        <Preference
+            android:key="follow_manage"
+            android:summary="@string/follow_manage_summary"
+            android:title="@string/follow_manage_title" />
+
         <SwitchPreference
             android:key="hide_icon"
             android:summary="@string/hide_icon_summary"

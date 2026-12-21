@@ -321,24 +321,35 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                     srcField?.isAccessible = true
                     lenField?.isAccessible = true
                     val source = srcField?.get(body)
-                    val json = (source?.callMethodOrNullAs<InputStream?>(instance.okioInputStream()))
-                        ?.use { it.readBytes().toString(Charsets.UTF_8).toJSONObject() }
-                    val code = json?.optInt("code", FAIL_CODE)
-                    val mid = Uri.parse(url).getQueryParameter("vmid")?.toLongOrNull()
-                    Log.d("br-fixspace: body=${body.javaClass.name} srcField=${srcField?.name} code=$code mid=$mid")
-                    if (code != 0 && json != null && mid != null) {
-                        val fixed = getSpace(mid)
-                        Log.d("br-fixspace: fixed=${fixed != null}")
-                        if (fixed != null) {
-                            json.put("code", 0)
-                            json.put("data", fixed.toJSONObject())
-                            json.put("message", "0")
-                            val newStream = json.toString().byteInputStream()
+                    if (srcField != null && lenField != null && source != null) {
+                        // 注意：读取 source 会消耗流，普通 UP 空间（code=0）也必须把原样字节写回，
+                        // 否则回复流被抽空，正常 UP 空间打不开。
+                        val rawBytes = source.callMethodOrNullAs<InputStream?>(instance.okioInputStream())
+                            ?.use { it.readBytes() }
+                        if (rawBytes != null) {
+                            val json = runCatching {
+                                rawBytes.toString(Charsets.UTF_8).toJSONObject()
+                            }.getOrNull()
+                            val code = json?.optInt("code", FAIL_CODE)
+                            val mid = Uri.parse(url).getQueryParameter("vmid")?.toLongOrNull()
+                            Log.d("br-fixspace: body=${body.javaClass.name} srcField=${srcField.name} code=$code mid=$mid")
+                            var outBytes = rawBytes
+                            if (code != 0 && json != null && mid != null) {
+                                val fixed = getSpace(mid)
+                                Log.d("br-fixspace: fixed=${fixed != null}")
+                                if (fixed != null) {
+                                    json.put("code", 0)
+                                    json.put("data", fixed.toJSONObject())
+                                    json.put("message", "0")
+                                    outBytes = json.toString().toByteArray(Charsets.UTF_8)
+                                }
+                            }
+                            val newStream = outBytes.inputStream()
                             val newSource = instance.okioBufferClass?.new()?.apply {
                                 callMethod(instance.okioReadFrom(), newStream)
                             }
-                            srcField?.set(body, newSource)
-                            lenField?.setLong(body, newStream.available().toLong())
+                            srcField.set(body, newSource)
+                            lenField.setLong(body, outBytes.size.toLong())
                         }
                     }
                 }

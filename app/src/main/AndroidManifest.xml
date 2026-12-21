@@ -41,6 +41,16 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".FollowManageActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".FollowLoginActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
         <meta-data
             android:name="xposedmodule"
             android:value="true" />

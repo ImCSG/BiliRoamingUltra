@@ -42,6 +42,10 @@ class XposedInit : IXposedHookLoadPackage, IXposedHookZygoteInit {
         if (!Constant.BILIBILI_PACKAGE_NAME.containsValue(lpparam.packageName) &&
             "tv.danmaku.bili.MainActivityV2".findClassOrNull(lpparam.classLoader) == null
         ) return
+        CrashLogger.install(
+            "/sdcard/Android/media/tv.danmaku.bili/crash.log",
+            lpparam.processName ?: lpparam.packageName
+        )
         Instrumentation::class.java.hookBeforeMethod(
             "callApplicationOnCreate",
             Application::class.java

@@ -86,6 +86,8 @@
     <string name="purify_city_title">移除同城标签</string>
     <string name="purify_campus_title">移除校园标签</string>
     <string name="setting">设置</string>
+    <string name="follow_manage_title">关注管理</string>
+    <string name="follow_manage_summary">多选/全选取关 UP 主、管理关注分组</string>
     <string name="speed">速度</string>
     <string name="test_upos_title">UPOS 服务器测速</string>
     <string name="test_upos_summary">选择最快的 UPOS 服务器以获得最好体验</string>

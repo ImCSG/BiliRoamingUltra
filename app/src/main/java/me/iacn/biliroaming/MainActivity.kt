@@ -34,6 +34,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLogger.install("/sdcard/Android/media/me.iacn.biliroaming/crash.log", "module-app")
         fragmentManager.beginTransaction().replace(android.R.id.content, PrefsFragment()).commit()
     }
 
@@ -51,6 +52,7 @@ class MainActivity : Activity() {
             findPreference("version").summary = BuildConfig.VERSION_NAME
             findPreference("feature").onPreferenceClickListener = this
             findPreference("setting").onPreferenceClickListener = this
+            findPreference("follow_manage")?.onPreferenceClickListener = this
             findPreference("clear_hook_cache")?.onPreferenceClickListener = this
             checkUpdate()
         }
@@ -157,6 +159,10 @@ class MainActivity : Activity() {
             "update" -> onUpdateCheck()
             "feature" -> onFeatureClick()
             "setting" -> onSettingClick()
+            "follow_manage" -> {
+                startActivity(Intent(activity, FollowManageActivity::class.java))
+                true
+            }
             "clear_hook_cache" -> {
                 clearHookCache()
                 true

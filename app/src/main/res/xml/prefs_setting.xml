@@ -634,6 +634,11 @@
             android:title="@string/share_log_title" />
 
         <Preference
+            android:key="follow_manage_in_app"
+            android:summary="@string/follow_manage_summary"
+            android:title="@string/follow_manage_title" />
+
+        <Preference
             android:key="feature_check"
             android:summary="@string/feature_check_summary"
             android:title="@string/feature_check_title" />
