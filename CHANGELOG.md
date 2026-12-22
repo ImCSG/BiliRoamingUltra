@@ -2,6 +2,10 @@
 
 ## Ultra 1.0.3
 
+### 其他
+
+- 提供哔哩哔哩 9.24.0 内置模块版（`BiliBili_9.24.0_BuiltIn_Ultra1.0.3.apk`），内置模块方案来自 [JingMatrix/LSPatch](https://github.com/JingMatrix/LSPatch)。
+
 ### 修复
 
 - 修复「我的」页面消除大会员横幅不彻底：接口层直接清空大会员横幅字段（`modularVipSection` / `vipSectionV2` / `vipSectionRight`，并关闭 `useModularVipSection`），布局按无横幅渲染；视图层也整块隐藏容器，不留空白和箭头。

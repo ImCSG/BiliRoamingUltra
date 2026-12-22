@@ -7,6 +7,8 @@
 - 修复全屏清晰度/半屏清晰度不生效问题
 - 优化功能检测：未设置清晰度时不再显示未挂载；复制相关项按各自开关判断；为实际由 JsonHook 实现的净化项补充检测来源，减少「未挂载」误报
 
+- 另附内置模块版：哔哩哔哩 9.24.0 内置模块 APK（`BiliBili_9.24.0_BuiltIn_Ultra1.0.3.apk`）
+
 源码来自 BiliRoaming 1.7.0：https://github.com/yujincheng08/BiliRoaming
 部分修复方案来自 BiliRoaming_next 1.7.5-fix：https://github.com/ltw253/BiliRoaming_next
 内置模块版方案来自 LSPatch：https://github.com/JingMatrix/LSPatch
