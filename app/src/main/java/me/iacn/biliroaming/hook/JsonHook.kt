@@ -303,6 +303,17 @@ class JsonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
 
                     }
                     accountMineClass.findFieldOrNull("vipSectionRight")?.set(result, null)
+                    // 接口层屏蔽「我的」页大会员横幅：直接把响应数据里的横幅字段清空，
+                    // 让布局按“无横幅”渲染并自然收起，而不是在视图层遮盖留空白。
+                    if (sPrefs.getBoolean("hidden", false) &&
+                        sPrefs.getBoolean("remove_vip_section", false)
+                    ) {
+                        accountMineClass.findFieldOrNull("modularVipSection")?.set(result, null)
+                        accountMineClass.findFieldOrNull("vipSectionV2")?.set(result, null)
+                        accountMineClass.findFieldOrNull("vipSectionRight")?.set(result, null)
+                        result.setBooleanField("useModularVipSection", false)
+                        Log.d("JsonHook: 已从接口数据移除大会员横幅字段")
+                    }
                     if (sPrefs.getBoolean("custom_theme", false)) {
                         if (instance.clientVersionCode >= 7480200) {
                             garbEntranceClass?.new()?.apply {

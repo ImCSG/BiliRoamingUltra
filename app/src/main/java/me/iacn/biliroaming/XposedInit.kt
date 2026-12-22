@@ -100,7 +100,8 @@ class XposedInit : IXposedHookLoadPackage, IXposedHookZygoteInit {
                     
                     // 按用户开关裁剪 hook：关闭的功能不安装，减少启动与运行期开销
                     val mainEnabled = sPrefs.getBoolean("main_func", false)
-                    val copyEnabled = sPrefs.getBoolean("comment_copy_enhance", false) ||
+                    val copyEnabled = sPrefs.getBoolean("comment_copy", false) ||
+                            sPrefs.getBoolean("comment_copy_enhance", false) ||
                             sPrefs.getBoolean("copy_comment", false)
                     if (BuildConfig.DEBUG) {
                         startHook { SSLHook(lpparam.classLoader) }

@@ -97,11 +97,14 @@ class VipSectionHook(classLoader: ClassLoader) : BaseHook(classLoader) {
     }
 
     private fun applyVipCover(root: View) {
-        val vipContainer = root.findViewById<View>(ID_VIP_INCLUDE) ?: run {
+        val vipContainer = findVipContainer(root) ?: run {
             Log.d("VipSection: 未找到大会员模块容器")
             return
         }
         coverRootRef = WeakReference(root)
+        // 资源 id 会随版本变化，9.24.0 中旧 id 已指向别的控件，绝不能硬编码。
+        // 整块容器直接 GONE，避免只隐藏子 View 后留下 74dp 空白和箭头。
+        if (vipContainer.visibility != View.GONE) vipContainer.visibility = View.GONE
         (vipContainer as? ViewGroup)?.let { group ->
             for (index in 0 until group.childCount) {
                 val child = group.getChildAt(index)
@@ -201,8 +204,28 @@ class VipSectionHook(classLoader: ClassLoader) : BaseHook(classLoader) {
     private fun colorOf(drawable: android.graphics.drawable.Drawable?): Int? =
         runCatchingOrNull { (drawable as? ColorDrawable)?.color }
 
+    private fun findVipContainer(root: View): View? {
+        val resources = root.resources
+        val packageName = root.context.packageName
+        // 9.24.0：include layout bili_layout_mine_vip_module_refactoring 的 id 名
+        val nameId = runCatchingOrNull {
+            resources.getIdentifier("mine_vip_layout_refactoring", "id", packageName)
+        } ?: 0
+        if (nameId != 0) {
+            root.findViewById<View>(nameId)?.let { return it }
+        }
+        // 旧版本兜底：硬编码 id 只有在资源名仍带 vip 时才使用，防止误伤其他控件
+        val legacyName = runCatchingOrNull {
+            resources.getResourceEntryName(ID_VIP_INCLUDE)
+        }.orEmpty()
+        if (legacyName.contains("vip", ignoreCase = true)) {
+            root.findViewById<View>(ID_VIP_INCLUDE)?.let { return it }
+        }
+        return null
+    }
+
     companion object {
-        /** 从 9.8.0 布局 bili_layout_main_user_center 解包确认的 include id。 */
+        /** 旧版（9.8.0）布局 bili_layout_main_user_center 解包确认的 include id，仅作兜底。 */
         private const val ID_VIP_INCLUDE = 0x7f092fa9
     }
 }

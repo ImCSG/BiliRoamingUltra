@@ -711,25 +711,43 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
                 Log.toast("没有保存过日志", force = true)
                 return true
             }
-            AlertDialog.Builder(activity)
+            val hostActivity = activity ?: return true
+            AlertDialog.Builder(hostActivity)
                 .setTitle(context.getString(R.string.share_log_title))
                 .setItems(arrayOf("log.txt", "old_log.txt (崩溃相关发这个)")) { _, which ->
                     val toShareLog = if (which == 0) logFile else oldLogFile
-                    if (toShareLog.exists()) {
-                        toShareLog.copyTo(
-                            File(activity.cacheDir, "boxing/log.txt"),
-                            overwrite = true
+                    if (!toShareLog.exists()) {
+                        Log.toast("日志文件不存在", force = true)
+                        return@setItems
+                    }
+                    try {
+                        // Bili 的 FileProvider 把 internal 映射到 cacheDir/boxing，
+                        // 该目录在部分设备/清新安装时尚未创建，copyTo 会直接抛
+                        // FileNotFoundException 导致闪退，所以先确保目录存在。
+                        val shareDir = File(hostActivity.cacheDir, "boxing")
+                        if (!shareDir.exists() && !shareDir.mkdirs() && !shareDir.isDirectory) {
+                            throw IllegalStateException("无法创建分享缓存目录：${shareDir.absolutePath}")
+                        }
+                        toShareLog.copyTo(File(shareDir, "log.txt"), overwrite = true)
+                        val uri = Uri.parse(
+                            "content://${hostActivity.packageName}.fileprovider/internal/log.txt"
                         )
-                        val uri =
-                            Uri.parse("content://${activity.packageName}.fileprovider/internal/log.txt")
-                        activity.startActivity(Intent.createChooser(Intent().apply {
-                            action = Intent.ACTION_SEND
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
                             putExtra(Intent.EXTRA_STREAM, uri)
+                            clipData = ClipData.newRawUri("", uri)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             setDataAndType(uri, "text/log")
-                        }, context.getString(R.string.share_log_title)))
-                    } else {
-                        Log.toast("日志文件不存在", force = true)
+                        }
+                        val chooser = Intent.createChooser(
+                            sendIntent,
+                            context.getString(R.string.share_log_title)
+                        ).apply {
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        hostActivity.startActivity(chooser)
+                    } catch (e: Throwable) {
+                        Log.e("onShareLogClick failed: $e")
+                        Log.toast("分享失败：${e.message ?: e.javaClass.simpleName}", force = true)
                     }
                 }
                 .show()
@@ -1077,7 +1095,18 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
             val endIdx = startIdx + hint.hint.length
             if (endIdx > length) return this
             val flags = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-            val hintColor = preference.context.getColor(R.color.text_search_hint)
+            // 内置/注入宿主时模块资源 id 不保证存在于宿主 Resources（曾报
+            // Resources$NotFoundException: Resource ID #0x23040011 导致搜索框输入闪退），
+            // 因此资源取不到时退回硬编码配色。
+            val hintContext = preference.context
+            val hintColor = try {
+                hintContext.getColor(R.color.text_search_hint)
+            } catch (_: Throwable) {
+                val isNight = (hintContext.resources.configuration.uiMode and
+                    android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                    android.content.res.Configuration.UI_MODE_NIGHT_YES
+                if (isNight) 0xFFE66E90.toInt() else 0xFFFA6496.toInt()
+            }
             val colorSpan = ForegroundColorSpan(hintColor)
             val boldSpan = StyleSpan(Typeface.BOLD)
             return SpannableStringBuilder(this).apply {

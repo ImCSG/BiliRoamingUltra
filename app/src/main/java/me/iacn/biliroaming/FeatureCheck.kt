@@ -90,9 +90,6 @@ object FeatureCheck {
 
     private fun quality(key: String): Int = runCatching { qualityPrefValue(key) }.getOrDefault(0)
 
-    private val copyEnabled: () -> Boolean =
-        { spBool("comment_copy_enhance") || spBool("copy_comment") }
-
     private val dynamicAny: () -> Boolean = {
         spBool("customize_dynamic_all_rm_topic") || spBool("customize_dynamic_all_rm_up") ||
                 spBool("customize_dynamic_all_rm_live") || spBool("customize_dynamic_video_rm_up") ||
@@ -138,7 +135,8 @@ object FeatureCheck {
 
             // ---------- 画质与倍速 ----------
             Feature("画质与倍速", "视频清晰度增强", listOf("VideoQualityHook"),
-                "默认清晰度 / 清晰度列表增强", { mainOn() }),
+                "默认清晰度 / 清晰度列表增强",
+                { mainOn() && (quality("half_screen_quality") != 0 || quality("full_screen_quality") != 0) }),
             Feature("画质与倍速", "直播清晰度", listOf("LiveQualityHook"),
                 "", { mainOn() && quality("live_quality") > 0 }),
             Feature("画质与倍速", "默认播放倍速", listOf("SpeedHook"),
@@ -149,13 +147,13 @@ object FeatureCheck {
             // ---------- 界面美化 ----------
             Feature("界面美化", "自定义主题", listOf("CustomThemeHook"),
                 "", { mainOn() && spBool("custom_theme") }),
-            Feature("界面美化", "自定义开屏", listOf("SplashHook"),
+            Feature("界面美化", "自定义开屏", listOf("SplashHook", "JsonHook"),
                 "自定义开屏图 / Logo / 深色开屏",
                 {
                     mainOn() && (spBool("custom_splash") || spBool("custom_splash_logo") ||
                             spBool("full_splash") || spBool("auto_dark_splash"))
                 }),
-            Feature("界面美化", "侧边栏定制", listOf("DrawerHook"),
+            Feature("界面美化", "侧边栏定制", listOf("DrawerHook", "JsonHook"),
                 "", { mainOn() && spBool("drawer") }),
             Feature("界面美化", "原生音乐通知", listOf("MusicNotificationHook"),
                 "", { mainOn() && spBool("music_notification") }),
@@ -163,14 +161,15 @@ object FeatureCheck {
                 "", { mainOn() && spBool("dialog_blur_background") }),
             Feature("界面美化", "隐藏首页竖屏故事入口", listOf("FullStoryHook"),
                 "", { mainOn() && spBool("disable_story_full") }),
-            Feature("界面美化", "隐藏大会员横幅", listOf("VipSectionHook"),
+            Feature("界面美化", "隐藏大会员横幅", listOf("VipSectionHook", "JsonHook"),
                 "", { mainOn() && spBool("hidden") && spBool("remove_vip_section") }),
 
             // ---------- 互动与杂项 ----------
-            Feature("互动与杂项", "评论复制增强", listOf("CopyHook"),
-                "长按评论 / 动态自由复制", { spBool("comment_copy_enhance") }),
+            Feature("互动与杂项", "去除长按复制", listOf("CopyHook"),
+                "禁用长按直接复制；再开「长按自由复制」可长按自由选择",
+                { spBool("comment_copy") || spBool("comment_copy_enhance") }),
             Feature("互动与杂项", "长按评论自由复制", listOf("CopyCommentHook"),
-                "评论菜单里的「自由复制」", { copyEnabled() && spBool("copy_comment") }),
+                "评论菜单里的「自由复制」", { spBool("copy_comment") }),
             Feature("互动与杂项", "净化分享", listOf("ShareHook"),
                 "去除小程序分享 / 净化分享面板", { spBool("mini_program") || spBool("purify_share") }),
             Feature("互动与杂项", "自动点赞", listOf("AutoLikeHook"),
@@ -204,11 +203,11 @@ object FeatureCheck {
                 "", { mainOn() && spBool("remove_pause_ad", true) }),
             Feature("净化（隐藏功能）", "视频详情页广告屏蔽", listOf("BangumiPageAdHook"),
                 "", { mainOn() && spBool("block_view_page_ads") }),
-            Feature("净化（隐藏功能）", "首页 / 推荐净化", listOf("PegasusHook"),
+            Feature("净化（隐藏功能）", "首页 / 推荐净化", listOf("PegasusHook", "JsonHook"),
                 "去首页广告 / 自动刷新 / 封面比例",
                 { mainOn() && (spBool("hidden") || spBool("remove_home_ads", true) ||
                         spBool("disable_auto_refresh") || spStr("pegasus_cover_ratio", "0") != "0") }),
-            Feature("净化（隐藏功能）", "直播净化", listOf("LiveRoomHook"),
+            Feature("净化（隐藏功能）", "直播净化", listOf("LiveRoomHook", "JsonHook"),
                 "去水印 / 禁止切换直播间 / 双击等",
                 {
                     mainOn() && (spBool("hide_live_watermark") || spBool("forbid_switch_live_room") ||
@@ -219,7 +218,7 @@ object FeatureCheck {
                 { mainOn() && (spInt("danmaku_filter_weight", 0) > 0 || spBool("disable_vip_dm_colorful")) }),
             Feature("净化（隐藏功能）", "动态净化", listOf("DynamicHook"),
                 "", { hiddenOn() && dynamicAny() }),
-            Feature("净化（隐藏功能）", "搜索 / 城市 / 详情页净化", listOf("ProtoBufHook"),
+            Feature("净化（隐藏功能）", "搜索 / 城市 / 详情页净化", listOf("ProtoBufHook", "JsonHook"),
                 "搜索联想、城市、荣誉卡片、评论引导等",
                 { hiddenOn() && protoBufHiddenAny() }),
             Feature("净化（隐藏功能）", "竖屏故事广告净化", listOf("StoryPlayerAdHook"),
