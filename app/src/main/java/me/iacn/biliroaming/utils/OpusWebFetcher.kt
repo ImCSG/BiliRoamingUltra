@@ -18,18 +18,39 @@ import java.net.URL
  * 页面打开时会预抓并缓存，长按时直接命中，避免等待。
  */
 object OpusWebFetcher {
-    private val bodyCache = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private val commentCache = java.util.concurrent.ConcurrentHashMap<String, List<Pair<String, String>>>()
+    // 动态正文/评论抓取结果只保留最近几篇：原先是无上限 ConcurrentHashMap，
+    // 9.24 用户长时间刷动态后会把所有页面的正文和评论列表一直留在进程里。
+    private const val MAX_BODY_CACHE = 8
+    private const val MAX_COMMENT_CACHE = 8
+
+    private val bodyCache = object : LinkedHashMap<String, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+            size > MAX_BODY_CACHE
+    }
+    private val commentCache = object : LinkedHashMap<String, List<Pair<String, String>>>(16, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, List<Pair<String, String>>>?
+        ): Boolean = size > MAX_COMMENT_CACHE
+    }
     private val pending = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
-    fun getCached(opusId: String): String? = bodyCache[opusId]
+    fun getCached(opusId: String): String? = synchronized(bodyCache) { bodyCache[opusId] }
 
-    fun getCachedComments(opusId: String): List<Pair<String, String>>? = commentCache[opusId]
+    fun getCachedComments(opusId: String): List<Pair<String, String>>? =
+        synchronized(commentCache) { commentCache[opusId] }
+
+    /** 离开动态页或内存紧张时可以显式丢弃正文/评论缓存。 */
+    fun clearCaches() {
+        synchronized(bodyCache) { bodyCache.clear() }
+        synchronized(commentCache) { commentCache.clear() }
+    }
 
     /** 页面打开时预抓正文 + 评论（后台线程调用）。 */
     fun prefetch(context: Context, opusId: String) {
         if (opusId.length < 6) return
-        if (bodyCache.containsKey(opusId) && commentCache.containsKey(opusId)) return
+        val hasBody = synchronized(bodyCache) { bodyCache.containsKey(opusId) }
+        val hasComments = synchronized(commentCache) { commentCache.containsKey(opusId) }
+        if (hasBody && hasComments) return
         if (pending.putIfAbsent(opusId, true) != null) return
         Thread {
             try {
@@ -42,7 +63,7 @@ object OpusWebFetcher {
 
     fun fetchText(context: Context, opusId: String): String? {
         if (opusId.length < 6) return null
-        bodyCache[opusId]?.let { return it }
+        synchronized(bodyCache) { bodyCache[opusId] }?.let { return it }
         return fetchAll(context, opusId)?.first
     }
 
@@ -81,11 +102,11 @@ object OpusWebFetcher {
                 emptyList()
             }
             if (comments.isNotEmpty()) {
-                commentCache[opusId] = comments
+                synchronized(commentCache) { commentCache[opusId] = comments }
                 Log.d("OpusWeb: 评论抓取成功 count=${comments.size}")
             }
             if (!body.isNullOrEmpty()) {
-                bodyCache[opusId] = body
+                synchronized(bodyCache) { bodyCache[opusId] = body }
             }
             if (!body.isNullOrEmpty() || comments.isNotEmpty()) {
                 return body to comments

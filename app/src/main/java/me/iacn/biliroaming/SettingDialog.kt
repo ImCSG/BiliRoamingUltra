@@ -892,7 +892,9 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
         }
 
         private fun onPurifyStoryVideoAdClick(): Boolean {
-            AlertDialog.Builder(activity).apply {
+            val hostActivity = activity ?: return true
+            try {
+            AlertDialog.Builder(hostActivity).apply {
                 val tagMap = linkedMapOf(
                     "ad" to "广告（推荐勾选）",
                     "short" to "短剧（推荐勾选）",
@@ -917,14 +919,16 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
 
                 val blockedCount = sPrefs.getInt("purify_story_video_ad_blocked_count", 0)
 
-                setTitle(context.getString(R.string.purify_story_video_ad_title) + "（累计拦截 $blockedCount 条）")
+                val title = runCatching { context.getString(R.string.purify_story_video_ad_title) }
+                    .getOrDefault("净化竖屏模式广告/推广")
+                setTitle("$title（累计拦截 $blockedCount 条）")
                 setPositiveButton(context.getString(android.R.string.ok)) { _, _ ->
                     val selected = mutableSetOf<String>()
                     for (i in keys.indices) {
                         if (checkedTags[i]) selected.add(keys[i])
                     }
                     sPrefs.edit().putStringSet(prefKey, selected).apply()
-                    Toast.makeText(activity, "已保存净化选项，重启客户端生效", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(hostActivity, "已保存净化选项，切回竖屏视频即生效", Toast.LENGTH_SHORT).show()
                 }
 
                 setNegativeButton(android.R.string.cancel, null)
@@ -937,6 +941,10 @@ class SettingDialog(context: Context) : AlertDialog.Builder(context) {
                     checkedTags[which] = isChecked
                 }
             }.show()
+            } catch (e: Throwable) {
+                Log.e("onPurifyStoryVideoAdClick failed: $e")
+                Log.toast("打开净化设置失败：${e.message ?: e.javaClass.simpleName}", force = true)
+            }
             return true
         }
 

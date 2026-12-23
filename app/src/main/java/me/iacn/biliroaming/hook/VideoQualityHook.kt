@@ -1,6 +1,7 @@
 package me.iacn.biliroaming.hook
 
 import me.iacn.biliroaming.BiliBiliPackage.Companion.instance
+import me.iacn.biliroaming.Constant
 import me.iacn.biliroaming.utils.*
 
 class VideoQualityHook(classLoader: ClassLoader) : BaseHook(classLoader) {
@@ -83,6 +84,23 @@ class VideoQualityHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 if (param.args[0] == 0) param.args[0] = fullScreenQuality
             }
             instance.playerSettingHelperClass?.replaceMethod(instance.getDefaultQn()) { fullScreenQuality }
+            // HD 2.5.0 的播放策略有一项「优先使用杜比/HDR」：云配置开启时会用
+            // [杜比视界, HDR Vivid, HDR] 覆盖掉默认清晰度，导致设了 8K 仍选 HDR。
+            // 模块明确指定了清晰度时应优先保证用户选择，这里在 HD 上关闭该优先级。
+            if (packageName == Constant.HD_PACKAGE_NAME) {
+                val priorityDolbyHdr = "com.bilibili.playerbizcommon.utils.h"
+                    .findClassOrNull(mClassLoader)
+                val targetMethod = priorityDolbyHdr?.declaredMethods?.firstOrNull {
+                    it.name == "e" && it.returnType == Boolean::class.javaPrimitiveType &&
+                            it.parameterTypes.contentEquals(
+                                arrayOf<Class<*>>(Boolean::class.javaPrimitiveType!!)
+                            )
+                }
+                Log.d("VideoQuality priorityDolbyHdr=$priorityDolbyHdr method=${targetMethod?.name}")
+                targetMethod?.let {
+                    it.replaceMethod { false }
+                }
+            }
         }
 
         // 半屏清晰度（旧播放器钩子；9.24 新播放器类已改名，找不到时静默跳过）

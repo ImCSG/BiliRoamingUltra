@@ -23,13 +23,14 @@ object DynamicTextCapture {
     private data class MossReplyEntry(val method: String, val reply: Any, val at: Long)
 
     private val mossReplies = java.util.Collections.synchronizedList(ArrayList<MossReplyEntry>())
+    private const val MAX_MOSS_REPLIES = 4
 
     fun storeMossReply(method: String, reply: Any?) {
         reply ?: return
         val now = System.currentTimeMillis()
         synchronized(mossReplies) {
             mossReplies.add(MossReplyEntry(method, reply, now))
-            while (mossReplies.size > 6) mossReplies.removeAt(0)
+            while (mossReplies.size > MAX_MOSS_REPLIES) mossReplies.removeAt(0)
         }
     }
 
@@ -249,6 +250,22 @@ object DynamicTextCapture {
     }
 
     private val jsonEntries = java.util.Collections.synchronizedList(ArrayList<JsonEntry>())
+    private const val MAX_JSON_ENTRIES = 4
+    // 单条 JSON 最多 2,000,000 字符，原来最多 6 条、再加 rawJson，最坏可常驻十几 MB；
+    // 加总上限后仍保留最近的大响应，但不再无限累积。
+    private const val MAX_JSON_TOTAL_CHARS = 3_000_000
+
+    /** 释放动态页的重型捕获缓存（离开动态页/回桌面时调用）。 */
+    fun releaseHeavyCaches() {
+        clearMossReplies()
+        clearMossComments()
+        CanvasTextCapture.clear()
+        ComposeTextCapture.clear()
+        text = null
+        rawJson = null
+        synchronized(jsonEntries) { jsonEntries.clear() }
+        synchronized(mossEntries) { mossEntries.clear() }
+    }
 
     @Volatile
     var text: String? = null
@@ -276,7 +293,11 @@ object DynamicTextCapture {
         val now = System.currentTimeMillis()
         synchronized(jsonEntries) {
             jsonEntries.add(JsonEntry(url, value, now))
-            while (jsonEntries.size > 6) jsonEntries.removeAt(0)
+            while (jsonEntries.size > MAX_JSON_ENTRIES) jsonEntries.removeAt(0)
+            var total = jsonEntries.sumOf { it.json.length }
+            while (total > MAX_JSON_TOTAL_CHARS && jsonEntries.size > 1) {
+                total -= jsonEntries.removeAt(0).json.length
+            }
         }
         rawJson = value
         capturedAt = now

@@ -1568,6 +1568,9 @@ class CopyHook(classLoader: ClassLoader) : BaseHook(classLoader) {
             for (method in methods) {
                 runCatching {
                     method.hookBeforeMethod { param ->
+                        // 普通页面不抓文本；先判断再转换 CharSequence/CharArray，避免每帧绘制
+                        // 都分配字符串并扫描中文（滚动时的 GC/内存抖动来源）。
+                        if (!captureEnabled) return@hookBeforeMethod
                         runCatching {
                             val args = param.args
                             val text = when (val first = args.firstOrNull()) {
@@ -1585,7 +1588,6 @@ class CopyHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                             } ?: return@runCatching
                             if (text.length < 8) return@runCatching
                             if (text.none { it.code in 0x4E00..0x9FFF }) return@runCatching
-                            if (!captureEnabled) return@runCatching
                             var drawX = 0f
                             var drawY = 0f
                             val floats = args.filterIsInstance<Float>()
@@ -1702,10 +1704,15 @@ class CopyHook(classLoader: ClassLoader) : BaseHook(classLoader) {
             // 只有详情/动态/番剧等目标页面才开启文本捕获，普通浏览零捕获开销
             // 只有动态/opus 详情页（VertexActivity）需要文本捕获；
             // 视频详情页的标题/简介走 TextView 命中，不需要捕获（也避免捕获弹幕）。
-            captureEnabled = targetName.contains("VertexActivity", true)
+            val isVertex = targetName.contains("VertexActivity", true)
+            val wasVertex = captureEnabled
+            captureEnabled = isVertex
             targetPageActive = TARGET_PAGE_KEYWORDS.any { targetName.contains(it, true) }
-            if (targetName.contains("VertexActivity", true)) {
+            if (isVertex) {
                 DynamicTextCapture.newPageSession(clearIds = false)
+            } else if (wasVertex) {
+                // 离开动态页时尽快丢弃重型捕获缓存，不再把整页 JSON / protobuf 响应留在内存里
+                DynamicTextCapture.releaseHeavyCaches()
             }
         }
                 Log.d("PageId: 已安装 Activity.onResume 会话刷新")

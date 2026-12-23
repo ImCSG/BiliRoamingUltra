@@ -539,6 +539,51 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 param.result = null
             }
         }
+        if (needUnlockDownload) {
+            val mossResponseHandlerClass = instance.mossResponseHandlerClass
+            "com.bapis.bilibili.pgc.gateway.view.v1.ViewMoss".from(mClassLoader)?.run {
+                listOf("seasonSections", "seasonSectionsForCache").forEach { methodName ->
+                    hookBeforeMethod(
+                        methodName,
+                        "com.bapis.bilibili.pgc.gateway.view.v1.SeasonSectionsReq",
+                        mossResponseHandlerClass
+                    ) { param ->
+                        param.args[1] = param.args[1].mossResponseHandlerReplaceProxy { reply ->
+                            fixSeasonSectionsReply(reply)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun fixSeasonSectionsReply(reply: Any?): Any? {
+        reply ?: return null
+        val sections = reply.callMethodOrNullAs<List<Any>>("getSectionsList") ?: return reply
+        if (sections.isEmpty()) return reply
+        val newSections = sections.map { section ->
+            val episodes = section.callMethodOrNullAs<List<Any>>("getEpisodesList")
+                ?: return@map section
+            if (episodes.isEmpty()) return@map section
+            val newEpisodes = episodes.map { episode ->
+                val rights = episode.callMethodOrNull("getRights") ?: return@map episode
+                if (rights.callMethodAs<Int>("getAllowDownload") == 1) return@map episode
+                val newRights = rights.callMethod("toBuilder")
+                    ?.callMethod("setAllowDownload", 1)
+                    ?.callMethod("build") ?: return@map episode
+                episode.callMethod("toBuilder")
+                    ?.callMethod("setRights", newRights)
+                    ?.callMethod("build") ?: episode
+            }
+            section.callMethod("toBuilder")?.apply {
+                callMethod("clearEpisodes")
+                callMethod("addAllEpisodes", newEpisodes)
+            }?.callMethod("build") ?: section
+        }
+        return reply.callMethod("toBuilder")?.apply {
+            callMethod("clearSections")
+            callMethod("addAllSections", newSections)
+        }?.callMethod("build") ?: reply
     }
 
     private fun addAreaTagsV2(v: Any?) {
