@@ -859,6 +859,12 @@ message OgvDataUserStatus {
   optional int32 sponsor = 0x5;
   optional int32 vip = 0x6;
   optional int32 vip_frozen = 0x7;
+  optional WatchProgress watch_progress = 0x8;
+}
+message WatchProgress {
+  optional int64 last_ep_id = 0x1;
+  optional string last_ep_index = 0x2;
+  optional int64 last_time = 0x3;
 }
 message OgvDataStat {
   optional string followers = 0x1;

@@ -26,7 +26,9 @@ import me.iacn.biliroaming.network.BiliRoamingApi.getSpace
 import me.iacn.biliroaming.utils.*
 import org.json.JSONObject
 import java.io.InputStream
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
+import java.lang.reflect.Proxy
 import java.net.URL
 import java.util.*
 import java.util.concurrent.TimeUnit
@@ -554,7 +556,89 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                     }
                 }
             }
+
+            // 9.24+ 下载浮层改走 KViewMoss（Kotlin 序列化 + kf01 回调），
+            // 必须在这里把 KSeasonSectionsReply 中剧集的下载权限一并放开。
+            "com.bapis.bilibili.pgc.gateway.view.v1.KViewMoss".from(mClassLoader)?.run {
+                val kf01 = "kf01".from(mClassLoader) ?: return@run
+                listOf("seasonSections", "seasonSectionsForCache").forEach { methodName ->
+                    runCatching {
+                        hookBeforeMethod(
+                            methodName,
+                            "com.bapis.bilibili.pgc.gateway.view.v1.KSeasonSectionsReq",
+                            kf01
+                        ) { param ->
+                            if (param.args.size > 1) {
+                                param.args[1] = proxyKSeasonCallback(param.args[1])
+                            }
+                        }
+                    }
+                    runCatching {
+                        hookBeforeMethod(
+                            methodName,
+                            Any::class.java,
+                            "kotlinx.serialization.SerializationStrategy",
+                            "kotlinx.serialization.DeserializationStrategy",
+                            kf01,
+                            "kotlinx.serialization.protobuf.ProtoBuf"
+                        ) { param ->
+                            if (param.args.size > 3) {
+                                param.args[3] = proxyKSeasonCallback(param.args[3])
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    private fun proxyKSeasonCallback(callback: Any?): Any? {
+        callback ?: return null
+        val iface = "kf01".from(mClassLoader) ?: return callback
+        return Proxy.newProxyInstance(iface.classLoader, arrayOf(iface)) { proxy, method, args ->
+            if (method.name == "onNext" && args != null && args.isNotEmpty()) {
+                fixKSeasonSectionsReply(args[0])?.let { args[0] = it }
+            }
+            try {
+                if (args == null) method.invoke(callback)
+                else method.invoke(callback, *args)
+            } catch (e: InvocationTargetException) {
+                throw e.cause ?: e
+            }
+        }
+    }
+
+    private fun fixKSeasonSectionsReply(reply: Any?): Any? {
+        reply ?: return null
+        runCatching {
+            val sections = reply.callMethodOrNullAs<List<Any>>("getSections")
+                ?: return fixSeasonSectionsReply(reply)
+            sections.forEach { section ->
+                val episodes = section.callMethodOrNullAs<List<Any>>("getEpisodes")
+                    ?: return@forEach
+                episodes.forEach { episode ->
+                    val rights = episode.callMethodOrNull("getRights") ?: return@forEach
+                    if (rights.callMethodOrNullAs<Int>("getAllowDownload") == 1) return@forEach
+                    // com.bapis.bilibili.app.viewunite.common.a3
+                    // a=allowDownload b=allowReview c=canWatch e=allowDm f=allowDemand g=areaLimit
+                    forceIntField(rights, "a", 1)
+                    forceIntField(rights, "b", 1)
+                    forceIntField(rights, "c", 1)
+                    forceIntField(rights, "e", 1)
+                    forceIntField(rights, "f", 1)
+                    forceIntField(rights, "g", 0)
+                }
+            }
+        }.onFailure { Log.e("fixKSeasonSectionsReply failed: $it") }
+        return reply
+    }
+
+    private fun forceIntField(obj: Any, name: String, value: Int) {
+        runCatching {
+            val field = obj.javaClass.getDeclaredField(name)
+            field.isAccessible = true
+            if (field.getInt(obj) != value) field.setInt(obj, value)
+        }.onFailure { Log.e("forceIntField $name failed: $it") }
     }
 
     private fun fixSeasonSectionsReply(reply: Any?): Any? {
@@ -1338,7 +1422,22 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
         }
     }
     private fun fixViewProto(resp: Any, supplement: ViewPgcAny) {
-        val isAreaLimit = supplement.ogvData.rights.areaLimit != 0
+        val ogv = supplement.ogvData
+        val isAreaLimit = ogv.rights.areaLimit != 0
+
+        // 首次进入详情页时 PlayView 请求的 extraContent 可能为空，
+        // 提前记下当前剧集信息，供播放地址/下载请求兜底。
+        if (ogv.seasonId != 0L) {
+            lastSeasonInfo["season_id"] = ogv.seasonId.toString()
+            val watchEpId = ogv.userStatus.watchProgress.lastEpId
+            val epId = when {
+                watchEpId != 0L -> watchEpId
+                ogv.newEp.id != 0 -> ogv.newEp.id.toLong()
+                else -> 0L
+            }
+            if (epId != 0L) lastSeasonInfo["ep_id"] = epId.toString()
+            if (ogv.title.isNotBlank()) lastSeasonInfo["title"] = ogv.title
+        }
 
         if (!(isAreaLimit || needUnlockDownload)) return
 

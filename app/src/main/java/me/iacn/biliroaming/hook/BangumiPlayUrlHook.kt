@@ -185,7 +185,9 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                         val req = PlayViewReq.parseFrom(serializedRequest)
                         val seasonId = req.seasonId.toString().takeIf { it != "0" }
                             ?: lastSeasonInfo["season_id"] ?: "0"
-                        val (thaiSeason, thaiEp) = getSeasonLazy(seasonId, req.epId)
+                        val reqEpId = req.epId.takeIf { it != 0L }
+                            ?: lastSeasonInfo["ep_id"]?.toLongOrNull() ?: 0L
+                        val (thaiSeason, thaiEp) = getSeasonLazy(seasonId, reqEpId)
                         val content = getPlayUrl(reconstructQuery(req, response, thaiEp))
                         content?.let {
                             Log.toast("已从代理服务器获取播放地址\n如加载缓慢或黑屏，可去漫游设置中测速并设置 UPOS")
@@ -261,7 +263,9 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                         val req = PlayViewReq.parseFrom(serializedRequest)
                         val seasonId = req.seasonId.toString().takeIf { it != "0" }
                             ?: lastSeasonInfo["season_id"] ?: "0"
-                        val (thaiSeason, thaiEp) = getSeasonLazy(seasonId, req.epId)
+                        val reqEpId = req.epId.takeIf { it != 0L }
+                            ?: lastSeasonInfo["ep_id"]?.toLongOrNull() ?: 0L
+                        val (thaiSeason, thaiEp) = getSeasonLazy(seasonId, reqEpId)
                         val content = getPlayUrl(reconstructQuery(req, response, thaiEp))
                         content?.let {
                             Log.toast("已从代理服务器获取播放地址\n如加载缓慢或黑屏，可去漫游设置中测速并设置 UPOS")
@@ -383,8 +387,10 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 }
 
                 val extraContent = request.callMethodAs<Map<String, String>>("getExtraContentMap")
-                val seasonId = extraContent.getOrDefault("season_id", "0")
-                val reqEpId = extraContent.getOrDefault("ep_id", "0").toLong()
+                val seasonId = extraContent["season_id"]?.takeIf { it.isNotBlank() && it != "0" }
+                    ?: lastSeasonInfo["season_id"] ?: "0"
+                val reqEpId = (extraContent["ep_id"]?.takeIf { it.isNotBlank() && it != "0" }?.toLongOrNull()
+                    ?: lastSeasonInfo["ep_id"]?.toLongOrNull() ?: 0L)
                 if (!isDownload && seasonId == "0" && reqEpId == 0L)
                     return@hookAfterMethod
                 val supplement = supplementAny?.callMethod("getValue")
@@ -482,8 +488,10 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
 
                     val extraContent =
                         request.callMethodAs<Map<String, String>>("getExtraContentMap")
-                    val seasonId = extraContent.getOrDefault("season_id", "0")
-                    val reqEpId = extraContent.getOrDefault("ep_id", "0").toLong()
+                    val seasonId = extraContent["season_id"]?.takeIf { it.isNotBlank() && it != "0" }
+                        ?: lastSeasonInfo["season_id"] ?: "0"
+                    val reqEpId = (extraContent["ep_id"]?.takeIf { it.isNotBlank() && it != "0" }?.toLongOrNull()
+                        ?: lastSeasonInfo["ep_id"]?.toLongOrNull() ?: 0L)
                     if (seasonId == "0" && reqEpId == 0L)
                         return@mossResponseHandlerReplaceProxy null
                     val supplement = supplementAny?.callMethod("getValue")
@@ -784,9 +792,11 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
         // CANNOT use reflection for compatibility with Xpatch
         return Uri.Builder().run {
             appendQueryParameter("ep_id", req.extraContentMap["ep_id"].let {
-                if (!it.isNullOrEmpty() && it != "0") it.toLong() else episodeInfo.epId
+                if (!it.isNullOrEmpty() && it != "0") it.toLong()
+                else episodeInfo?.takeIf { it -> it.epId != 0 }?.epId?.toLong()
+                    ?: lastSeasonInfo["ep_id"]?.toLongOrNull() ?: 0L
             }.let {
-                if (it != 0) it else thaiEp.value.optLong("id")
+                if (it != 0L) it else thaiEp.value.optLong("id")
             }.toString())
             appendQueryParameter("cid", req.vod.cid.let {
                 if (it != 0L) it else episodeInfo.cid

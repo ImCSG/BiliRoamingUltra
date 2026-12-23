@@ -1,6 +1,7 @@
 package me.iacn.biliroaming.hook
 
 import me.iacn.biliroaming.BiliBiliPackage.Companion.instance
+import me.iacn.biliroaming.hook.kotlinx.KotlinxHomeTabProcessor
 import me.iacn.biliroaming.hook.kotlinx.KotlinxProcessor
 import me.iacn.biliroaming.hook.kotlinx.KotlinxSplashListProcessor
 import me.iacn.biliroaming.hook.kotlinx.KotlinxSplashShowProcessor
@@ -14,6 +15,7 @@ class KotlinxJsonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
     private val allProcessors = listOf(
         KotlinxSplashListProcessor(),
         KotlinxSplashShowProcessor(),
+        KotlinxHomeTabProcessor(),
     )
 
     private val enabledProcessors: Map<String, List<KotlinxProcessor>> by lazy {
