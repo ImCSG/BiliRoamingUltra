@@ -9,6 +9,8 @@ import android.content.pm.PackageManager.GET_META_DATA
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.TypedValue
 import android.view.*
 import android.widget.ListView
@@ -467,6 +469,90 @@ inline fun Any.mossResponseHandlerReplaceProxy(crossinline onNext: (reply: Any?)
             } else {
                 originalHandler.callMethod("onNext", newResponse)
                 originalHandler.callMethod("onCompleted")
+            }
+        } else if (args == null) {
+            m(this)
+        } else {
+            m(this, *args)
+        }
+    }
+}
+
+/**
+ * 与 [mossResponseHandlerReplaceProxy] 相同，但当 Moss 在调用线程（主线程）直接派发回调时，
+ * 把 onNext 中可能阻塞的网络请求（如解析服务器 getContent）挪到工作线程，完成后再回到主线程
+ * 交给原始 handler。否则主线程上执行 HttpURLConnection 会抛 NetworkOnMainThreadException。
+ */
+inline fun Any.mossResponseHandlerReplaceProxyAsync(
+    crossinline onNext: (reply: Any?) -> Any?
+): Any {
+    val originalHandler = this
+    val mainHandler = Handler(Looper.getMainLooper())
+    val pending = java.util.concurrent.atomic.AtomicBoolean(false)
+    return Proxy.newProxyInstance(
+        javaClass.classLoader,
+        arrayOf(instance.mossResponseHandlerClass)
+    ) { _, m, args ->
+        if (m.name == "onNext") {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                pending.set(true)
+                val reply = args[0]
+                Thread {
+                    val newResponse = runCatchingOrNull { onNext(reply) }
+                    mainHandler.post {
+                        runCatchingOrNull {
+                            val toSend = newResponse ?: reply
+                            if (toSend != null) originalHandler.callMethod("onNext", toSend)
+                            originalHandler.callMethod("onCompleted")
+                        }
+                        pending.set(false)
+                    }
+                }.start()
+                null
+            } else {
+                onNext(args[0])?.let {
+                    args[0] = it
+                }
+                m(this, *args)
+            }
+        } else if (m.name == "onError") {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                pending.set(true)
+                val error = args[0]
+                Thread {
+                    val newResponse = runCatchingOrNull { onNext(null) }
+                    mainHandler.post {
+                        runCatchingOrNull {
+                            if (newResponse == null) {
+                                originalHandler.callMethod("onError", error)
+                            } else {
+                                originalHandler.callMethod("onNext", newResponse)
+                            }
+                            originalHandler.callMethod("onCompleted")
+                        }
+                        pending.set(false)
+                    }
+                }.start()
+                null
+            } else {
+                val newResponse = onNext(null)
+                if (newResponse == null) {
+                    m(this, *args)
+                } else {
+                    // 已经手动完成回调，吞掉 Moss 随后派发的 onCompleted，避免重复回调
+                    pending.set(true)
+                    originalHandler.callMethod("onNext", newResponse)
+                    originalHandler.callMethod("onCompleted")
+                }
+            }
+        } else if (m.name == "onCompleted") {
+            if (pending.get()) {
+                pending.set(false)
+                null
+            } else if (args == null) {
+                m(this)
+            } else {
+                m(this, *args)
             }
         } else if (args == null) {
             m(this)

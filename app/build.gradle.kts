@@ -10,7 +10,7 @@ plugins {
     alias(libs.plugins.lsplugin.apktransform)
 }
 
-val appVerCode = 20251229
+val appVerCode = 20251230
 val appVerName: String by rootProject
 
 apksign {

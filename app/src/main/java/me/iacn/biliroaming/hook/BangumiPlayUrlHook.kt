@@ -463,7 +463,7 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                         }
                     }
                 }
-                param.args[1] = param.args[1].mossResponseHandlerReplaceProxy { originalResp ->
+                param.args[1] = param.args[1].mossResponseHandlerReplaceProxyAsync { originalResp ->
                     val request = param.args[0]
                     val response =
                         originalResp ?: "com.bapis.bilibili.app.playerunite.v1.PlayViewUniteReply"
@@ -483,7 +483,7 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
 
                     val isThai = reqCid != 0.toLong() && reqCid != respCid
                     if (originalResp != null && typeUrl != PGC_ANY_MODEL_TYPE_URL && !isThai) {
-                        return@mossResponseHandlerReplaceProxy null
+                        return@mossResponseHandlerReplaceProxyAsync null
                     }
 
                     val extraContent =
@@ -493,7 +493,7 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                     val reqEpId = (extraContent["ep_id"]?.takeIf { it.isNotBlank() && it != "0" }?.toLongOrNull()
                         ?: lastSeasonInfo["ep_id"]?.toLongOrNull() ?: 0L)
                     if (seasonId == "0" && reqEpId == 0L)
-                        return@mossResponseHandlerReplaceProxy null
+                        return@mossResponseHandlerReplaceProxyAsync null
                     val supplement = supplementAny?.callMethod("getValue")
                         ?.callMethodAs<ByteArray>("toByteArray")
                         ?.runCatchingOrNull { PlayViewReply.parseFrom(this) } ?: playViewReply {}

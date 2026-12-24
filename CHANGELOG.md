@@ -1,5 +1,11 @@
 # 更新日志
 
+## Ultra 1.0.6
+
+### 修复
+
+- 修复外区番剧首次进入点击播放时，解析服务器请求在 Moss 回调主线程里执行 HttpURLConnection 触发 `NetworkOnMainThreadException`，导致 `th/hk/tw` 全部「服务器不可用」、需要切换一次剧集才正常播放的问题。现在主线程回调会切到工作线程解析，完成后再回到主线程回调原 handler。
+
 ## Ultra 1.0.5
 
 ### 修复
