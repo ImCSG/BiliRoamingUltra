@@ -720,6 +720,7 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                                                                                        method, args ->
             when (method.name) {
                 "onNext" -> {
+                    Log.d("KPlayerMoss callback onNext: isDownload=$isDownload thread=${Thread.currentThread().name}")
                     val reply = args?.getOrNull(0)
                     if (Looper.myLooper() == Looper.getMainLooper()) {
                         pending.set(true)
@@ -751,6 +752,7 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 }
 
                 "onError" -> {
+                    Log.d("KPlayerMoss callback onError: isDownload=$isDownload thread=${Thread.currentThread().name} err=${args?.getOrNull(0)}")
                     val error = args?.getOrNull(0)
                     if (Looper.myLooper() == Looper.getMainLooper()) {
                         pending.set(true)
@@ -835,14 +837,23 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
         val seasonId = resolveSeasonId(extraContent)
         val reqEpId = resolveReqEpId(extraContent)
         val isPgc = typeUrl == PGC_ANY_MODEL_TYPE_URL || isThai
-        // 与标准 PlayerMoss hook 一致：PGCM 以外的 UGC 播放不处理；UGC 下载只修正下载参数
-        if (!isPgc && !isDownload) return kReply
         val hasIds = seasonId != "0" || reqEpId != 0L
-        if (!isDownload && !hasIds) return kReply
+        // 与标准 PlayerMoss hook 一致：PGCM 以外的 UGC 播放不处理；UGC 下载只修正下载参数
+        if (!isPgc && !isDownload) {
+            Log.d("KPlayerMoss reply: skip notPgc notDownload typeUrl=$typeUrl isThai=$isThai")
+            return kReply
+        }
+        if (!isDownload && !hasIds) {
+            Log.d("KPlayerMoss reply: skip noIds seasonId=$seasonId reqEpId=$reqEpId")
+            return kReply
+        }
         val supplement = supplementAny?.value?.toByteArray()
             ?.runCatchingOrNull { PlayViewReply.parseFrom(this) } ?: playViewReply {}
         val needProxy = isPgc && hasIds && (needProxyUnite(responseJ, supplement) || isThai)
-        Log.d("KPlayerMoss reply: seasonId=$seasonId reqEpId=$reqEpId needProxy=$needProxy")
+        Log.d(
+            "KPlayerMoss reply: seasonId=$seasonId reqEpId=$reqEpId isPgc=$isPgc hasIds=$hasIds " +
+                    "typeUrl=$typeUrl isThai=$isThai reqCid=$reqCid respCid=$respCid needProxy=$needProxy"
+        )
         val newResponse = if (needProxy) {
             try {
                 val (thaiSeason, thaiEp) = getSeasonLazy(seasonId, reqEpId)

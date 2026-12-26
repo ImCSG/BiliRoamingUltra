@@ -182,8 +182,12 @@ class XposedInit : IXposedHookLoadPackage, IXposedHookZygoteInit {
                 }
 
                 lpparam.processName.endsWith(":download") -> {
+                    // 下载进程也要把模块日志写进同一个 log.txt，否则 KPlayerMoss 相关日志全部看不到
+                    startLogAppend()
+                    Log.d("BiliRoaming download process started: ${lpparam.processName}")
                     BiliBiliPackage(lpparam.classLoader, param.args[0] as Context)
                     startHook { BangumiPlayUrlHook(lpparam.classLoader) }
+                    Log.d("BiliRoaming download process hooks done")
                 }
             }
         }
@@ -242,6 +246,19 @@ private fun startHook(hookerCreater: () -> BaseHook) {
         pending.forEach { creator -> runCatching { startHook(creator) } }
         Log.d("HookTime: 延迟安装 ${pending.size} 个 hook")
     }
+    }
+
+    /** 不截断/不轮转日志文件，仅供 :download 等子进程追加写入主进程已建好的 log.txt。 */
+    private fun startLogAppend() {
+        try {
+            if (!shouldSaveLog) return
+            logFile.parentFile?.mkdirs()
+            if (!logFile.exists()) logFile.createNewFile()
+            Log.fileLoggingEnabled = true
+            Log.startPeriodicFlush()
+        } catch (e: Throwable) {
+            null
+        }
     }
 
     private fun startLog() = try {
