@@ -111,6 +111,7 @@ class XposedInit : IXposedHookLoadPackage, IXposedHookZygoteInit {
                     if (mainEnabled) {
                     startHook { BangumiSeasonHook(lpparam.classLoader) }
                     startHook { BangumiPlayUrlHook(lpparam.classLoader) }
+                    startHook { OfflineAuthHook(lpparam.classLoader) }
                     startHook { PegasusHook(lpparam.classLoader) }
                     startHook { CustomThemeHook(lpparam.classLoader) }
                     startHook { TeenagersModeHook(lpparam.classLoader) }

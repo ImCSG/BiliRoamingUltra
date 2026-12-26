@@ -721,18 +721,37 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
 
     private fun fixSeasonSectionsReply(reply: Any?): Any? {
         reply ?: return null
-        val sections = reply.callMethodOrNullAs<List<Any>>("getSectionsList") ?: return reply
-        if (sections.isEmpty()) return reply
+        val sections = reply.callMethodOrNullAs<List<Any>>("getSectionsList") ?: run {
+            Log.d("fixSeasonSectionsReply: no getSectionsList on ${reply.javaClass.name}")
+            return reply
+        }
+        if (sections.isEmpty()) {
+            Log.d("fixSeasonSectionsReply: sections empty")
+            return reply
+        }
+        var epCount = 0
+        var fixedCount = 0
+        Log.d("fixSeasonSectionsReply: sections=${sections.size}")
         val newSections = sections.map { section ->
             val episodes = section.callMethodOrNullAs<List<Any>>("getEpisodesList")
                 ?: return@map section
             if (episodes.isEmpty()) return@map section
             val newEpisodes = episodes.map { episode ->
+                epCount++
                 val rights = episode.callMethodOrNull("getRights") ?: return@map episode
-                if (rights.callMethodAs<Int>("getAllowDownload") == 1) return@map episode
-                val newRights = rights.callMethod("toBuilder")
-                    ?.callMethod("setAllowDownload", 1)
-                    ?.callMethod("build") ?: return@map episode
+                val allow = runCatching { rights.callMethodAs<Int>("getAllowDownload") }.getOrDefault(-1)
+                val cache = runCatching { rights.callMethodAs<Int>("getCacheAuth") }.getOrDefault(-1)
+                val reason = runCatching { rights.callMethodAs<String>("getCacheAuthReason") }.getOrDefault("?")
+                if (epCount == 1) {
+                    Log.d("fixSeasonSectionsReply: rights before allow=$allow cacheAuth=$cache reason=$reason")
+                }
+                if (allow == 1 && cache == 1 && reason.isEmpty()) return@map episode
+                val builder = rights.callMethod("toBuilder") ?: return@map episode
+                builder.callMethod("setAllowDownload", 1)
+                runCatching { builder.callMethod("setCacheAuth", 1) }
+                runCatching { builder.callMethod("setCacheAuthReason", "") }
+                val newRights = builder.callMethod("build") ?: return@map episode
+                fixedCount++
                 episode.callMethod("toBuilder")
                     ?.callMethod("setRights", newRights)
                     ?.callMethod("build") ?: episode
@@ -742,6 +761,7 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 callMethod("addAllEpisodes", newEpisodes)
             }?.callMethod("build") ?: section
         }
+        Log.d("fixSeasonSectionsReply: eps=$epCount fixed=$fixedCount")
         return reply.callMethod("toBuilder")?.apply {
             callMethod("clearSections")
             callMethod("addAllSections", newSections)
@@ -1572,6 +1592,8 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                                             rights = rights.copy {
                                                 if (needUnlockDownload) {
                                                     allowDownload = 1
+                                                    cacheAuth = 1
+                                                    cacheAuthReason = ""
                                                 }
                                                 allowReview = 1
                                                 canWatch = 1
@@ -1942,23 +1964,28 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
 
     private fun allowDownload(result: JSONObject?, toast: Boolean = true) {
         if (needUnlockDownload) {
-            val rights = result?.optJSONObject("rights")
-            rights?.put("allow_download", 1)
-            rights?.put("only_vip_download", 0)
+            fun fixRights(rights: JSONObject?) {
+                rights ?: return
+                rights.put("allow_download", 1)
+                rights.put("only_vip_download", 0)
+                rights.put("cache_auth", 1)
+                rights.put("cache_auth_reason", "")
+            }
+            fixRights(result?.optJSONObject("rights"))
             for (module in result?.optJSONArray("modules").orEmpty()) {
                 val data = module.optJSONObject("data")
                 val moduleEpisodes = data?.optJSONArray("episodes")
                 for (episode in moduleEpisodes.orEmpty()) {
-                    episode.optJSONObject("rights")?.put("allow_download", 1)
+                    fixRights(episode?.optJSONObject("rights"))
                 }
             }
             for (section in result?.optJSONArray("prevueSection").orEmpty()) {
                 for (episode in section.optJSONArray("episodes").orEmpty()) {
-                    episode.optJSONObject("rights")?.put("allow_download", 1)
+                    fixRights(episode?.optJSONObject("rights"))
                 }
             }
             for (episode in result?.optJSONArray("episodes").orEmpty()) {
-                episode.optJSONObject("rights")?.put("allow_download", 1)
+                fixRights(episode?.optJSONObject("rights"))
             }
             Log.d("Download allowed")
             if (toast) Log.toast("已允许下载")

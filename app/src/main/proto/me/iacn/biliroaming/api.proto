@@ -1148,6 +1148,8 @@ message ViewEpisodeRights {
   optional int32 allow_dm = 0x5;
   optional int32 allow_demand = 0x6;
   optional int32 area_limit = 0x7;
+  optional int32 cache_auth = 0x8;
+  optional string cache_auth_reason = 0x9;
 }
 message ViewEpisodeStat {
   StatInfo vt = 0x1;
