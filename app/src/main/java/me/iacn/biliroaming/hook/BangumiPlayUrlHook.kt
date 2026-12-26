@@ -864,9 +864,9 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                     } else {
                         Log.toast("已从代理服务器获取播放地址\n如加载缓慢或黑屏，可去漫游设置中测速并设置 UPOS")
                     }
-                    reconstructResponseUnite(
+                    reconstructResponseUniteProto(
                         req, responseJ, supplement, it, isDownload, thaiSeason, thaiEp
-                    )
+                    ) ?: throw CustomServerException(mapOf("未知错误" to "重建播放响应失败"))
                 } ?: throw CustomServerException(mapOf("未知错误" to "请检查哔哩漫游设置中解析服务器设置。"))
             } catch (e: Throwable) {
                 Log.e("KPlayerMoss: proxy failed: $e")
@@ -876,12 +876,10 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
         } else if (isDownload) {
             fixDownloadProtoUnite(responseJ)
         } else if (blockBangumiPageAds) {
-            purifyViewInfo(responseJ, supplement)
+            purifyViewInfoProto(responseJ, supplement)
         } else null
         if (newResponse == null) return kReply
-        val bytes = runCatchingOrNull { newResponse.callMethodAs<ByteArray>("toByteArray") }
-            ?: return kReply
-        return bytes.decodeKProto(kReplyClass)?.also {
+        return newResponse.toByteArray().decodeKProto(kReplyClass)?.also {
             Log.d("KPlayerMoss: response patched")
         } ?: kReply
     }
@@ -932,7 +930,15 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
 
     private fun needProxyUnite(response: Any, supplement: PlayViewReply): Boolean {
         if (!response.callMethodAs<Boolean>("hasVodInfo")) return true
+        return needProxyUniteBySupplement(supplement)
+    }
 
+    private fun needProxyUnite(response: PlayViewUniteReply, supplement: PlayViewReply): Boolean {
+        if (!response.hasVodInfo()) return true
+        return needProxyUniteBySupplement(supplement)
+    }
+
+    private fun needProxyUniteBySupplement(supplement: PlayViewReply): Boolean {
         val viewInfo = supplement.viewInfo
         if (viewInfo.dialog.type == "area_limit") return true
         if (viewInfo.endPage.dialog.type == "area_limit") return true
@@ -1083,6 +1089,10 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
         response.javaClass.callStaticMethod("parseFrom", newRes)
     } ?: response
 
+    private fun fixDownloadProtoUnite(response: PlayViewUniteReply): PlayViewUniteReply = response.copy {
+        vodInfo = vodInfo.copy { fixDownloadProto() }
+    }
+
     private fun needForceProxy(response: Any): Boolean {
         sPrefs.getString("cn_server_accessKey", null) ?: return false
         val serializedResponse = response.callMethodAs<ByteArray>("toByteArray")
@@ -1197,7 +1207,41 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
             }
         }
         val serializedResponse = response.callMethodAs<ByteArray>("toByteArray")
-        val newRes = PlayViewUniteReply.parseFrom(serializedResponse).copy {
+        val newRes = rebuildPlayViewUnite(
+            PlayViewUniteReply.parseFrom(serializedResponse), req, supplement,
+            jsonContent, isDownload, thaiSeason, thaiEp
+        ).toByteArray()
+        response.javaClass.callStaticMethod("parseFrom", newRes)
+    }.onFailure { Log.e(it) }.getOrDefault(response)
+
+    private fun reconstructResponseUniteProto(
+        req: PlayViewUniteReq,
+        response: PlayViewUniteReply,
+        supplement: PlayViewReply,
+        content: String,
+        isDownload: Boolean,
+        thaiSeason: Lazy<JSONObject>,
+        thaiEp: Lazy<JSONObject>
+    ): PlayViewUniteReply? = runCatching {
+        var jsonContent = content.toJSONObject()
+        if (jsonContent.has("result")) {
+            val result = jsonContent.opt("result")
+            if (result != null && result !is String) {
+                jsonContent = jsonContent.getJSONObject("result")
+            }
+        }
+        rebuildPlayViewUnite(response, req, supplement, jsonContent, isDownload, thaiSeason, thaiEp)
+    }.onFailure { Log.e("KPlayerMoss: reconstruct response failed: $it") }.getOrNull()
+
+    private fun rebuildPlayViewUnite(
+        base: PlayViewUniteReply,
+        req: PlayViewUniteReq,
+        supplement: PlayViewReply,
+        jsonContent: JSONObject,
+        isDownload: Boolean,
+        thaiSeason: Lazy<JSONObject>,
+        thaiEp: Lazy<JSONObject>
+    ): PlayViewUniteReply = base.copy {
             vodInfo = jsonContent.toVideoInfo(req.vod.preferCodeType, isDownload)
             val newSupplement = supplement.copy {
                 fixBusinessProto(thaiSeason, thaiEp, jsonContent)
@@ -1226,9 +1270,7 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                     }
                 }
             }
-        }.toByteArray()
-        response.javaClass.callStaticMethod("parseFrom", newRes)
-    }.onFailure { Log.e(it) }.getOrDefault(response)
+        }
 
     private fun PlayViewReplyKt.Dsl.fixBusinessProto(
         thaiSeason: Lazy<JSONObject>,
@@ -1394,6 +1436,39 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
         newDescription = optString("new_description")
         superscript = optString("superscript")
         displayDesc = optString("display_desc")
+    }
+
+    private fun PlayViewReply.purified(): PlayViewReply = copy {
+        playExtConf = playExtConf.copy { clearFreyaConfig() }
+        viewInfo = viewInfo.copy {
+            clearAnimation()
+            clearCouponInfo()
+            if (endPage.dialog.type != "pay")
+                clearEndPage()
+            clearHighDefinitionTrialInfo()
+            clearPayTip()
+            if (popWin.buttonList.all { it.actionType != "pay" })
+                clearPopWin()
+            if (toast.button.actionType != "pay")
+                clearToast()
+            if (tryWatchPromptBar.buttonList.all { it.actionType != "pay" })
+                clearTryWatchPromptBar()
+            extToast.clear()
+        }
+    }
+
+    private fun purifyViewInfoProto(
+        response: PlayViewUniteReply,
+        supplement: PlayViewReply?
+    ): PlayViewUniteReply {
+        val purified = (supplement ?: response.supplement.value
+            .runCatchingOrNull { PlayViewReply.parseFrom(this) } ?: playViewReply {}).purified()
+        return response.copy {
+            this.supplement = any {
+                typeUrl = PGC_ANY_MODEL_TYPE_URL
+                value = purified.toByteString()
+            }
+        }
     }
 
     private fun purifyViewInfo(response: Any, supplement: PlayViewReply? = null) = runCatching {
