@@ -66,7 +66,10 @@ object BiliRoamingApi {
 
     @JvmStatic
     fun getSeason(info: Map<String, String?>, season: JSONObject?): String? {
-        val seasonId = info.getOrDefault("season_id", null)?.toInt() ?: return null
+        val seasonId = info.getOrDefault("season_id", null)?.toIntOrNull() ?: 0
+        val epId = info.getOrDefault("ep_id", null)
+            ?.takeIf { it.isNotBlank() && it != "0" }
+        if (seasonId == 0 && epId == null) return null
         val cache = seasonCache.get()
         val cacheTuple = if (seasonId != 0) {
             if (cache?.first == seasonId) {
@@ -82,12 +85,19 @@ object BiliRoamingApi {
         var seasonJson = season
 
         seasonJson = seasonJson ?: run {
-            val query = mapOf(
-                    "season_id" to seasonId.toString(),
-            )
+            val query: Map<String, String> = if (seasonId != 0) {
+                mapOf(
+                        "season_id" to seasonId.toString(),
+                )
+            } else {
+                mapOf(
+                        "ep_id" to epId!!,
+                )
+            }
             val content = getContent(Uri.Builder().scheme("https").encodedAuthority(BILI_SEASON_URL).encodedQuery(signQuery(query)).toString())
             content?.toJSONObject()?.optJSONObject("data")
         } ?: run {
+            if (seasonId == 0) return@run null
             val content = getContent(Uri.Builder().scheme("https").encodedAuthority("${BILI_MEDIA_URL}${seasonId}").toString()) ?: return@run null
             val json = Regex("""[\w\W]*window\.__INITIAL_STATE__=(.*);\(function\(\)[\w\W]*""").matchEntire(content)?.groupValues?.get(1)?.toJSONObject() ?: return@run null
             json.optJSONObject("mediaInfo")?.also {
@@ -113,8 +123,10 @@ object BiliRoamingApi {
                         .appendQueryParameter("access_key", instance.getCustomizeAccessKey("th_server"))
                         .appendQueryParameter("mobi_app", "bstar_a")
                         .appendQueryParameter("build", "1080003")
-                        .appendQueryParameter("season_id", seasonId.toString())
-                        .appendQueryParameter("ep_id", info.getOrDefault("ep_id", "0"))
+                if (seasonId != 0) {
+                    builder.appendQueryParameter("season_id", seasonId.toString())
+                }
+                builder.appendQueryParameter("ep_id", info.getOrDefault("ep_id", "0"))
                 getContent(builder.toString(), mobiApp)?.toJSONObject()?.also {
                     it.optJSONObject("result")?.let { result ->
                         fixThailandSeason(result)
@@ -339,10 +351,12 @@ object BiliRoamingApi {
                 it.value!!
             }
 
-        val epIdStartIdx = queryString.indexOf("ep_id=")
-        val epIdEndIdx = queryString.indexOf("&", epIdStartIdx)
-        val epId = queryString.substring(epIdStartIdx + 6, epIdEndIdx)
-
+        val epId = runCatchingOrNull {
+            Uri.parse(queryString).getQueryParameter("ep_id")
+        } ?: ""
+        epId.toLongOrNull()?.takeIf { it > 0 }?.let {
+            me.iacn.biliroaming.hook.BangumiPlayUrlHook.lastPlayEpId = it
+        }
         if (!lastSeasonInfo.containsKey("ep_ids") || lastSeasonInfo["ep_ids"]?.contains(epId) != true)
             lastSeasonInfo.clear()
 

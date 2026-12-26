@@ -610,6 +610,18 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
 
     private fun fixKSeasonSectionsReply(reply: Any?): Any? {
         reply ?: return null
+        // 9.24+ 下载浮层走 KViewMoss.seasonSectionsForCache -> DownloadSectionsReply
+        // （com.bilibili.ship.theseus2.ogv.intro.download.ui.DownloadSectionsReply）。
+        // 它是 Kotlinx proto 生成的类，没有 getSections() 这类 getter，
+        // 只能按字段名访问：a=sections，section.h=episodes，episode.y=rights。
+        val isDownloadSections = reply.javaClass.declaredFields.any {
+            it.name == "b" && it.type.name.contains("OgvEpisodeReserve")
+        }
+        if (isDownloadSections) {
+            runCatching { fixDownloadSectionsReply(reply) }
+                .onFailure { Log.e("fixDownloadSectionsReply failed: $it") }
+            return reply
+        }
         runCatching {
             val sections = reply.callMethodOrNullAs<List<Any>>("getSections")
                 ?: return fixSeasonSectionsReply(reply)
@@ -639,6 +651,38 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
             field.isAccessible = true
             if (field.getInt(obj) != value) field.setInt(obj, value)
         }.onFailure { Log.e("forceIntField $name failed: $it") }
+    }
+
+    /**
+     * 9.24+ 下载浮层（DownloadSectionsReply）里每集的可下载权限：
+     * rights 为 com.bilibili.ship.theseus2.ogv.ep.c，
+     * a=allow_download、b=area_limit、c=can_cache、d=cache_auth_reason。
+     */
+    private fun fixDownloadSectionsReply(reply: Any) {
+        val sections = reply.getObjectFieldOrNull("a") as? List<*> ?: return
+        sections.forEach { section ->
+            val episodes = section?.getObjectFieldOrNull("h") as? List<*> ?: return@forEach
+            episodes.forEach { episode ->
+                val rights = episode?.getObjectFieldOrNull("y") ?: return@forEach
+                forceBoolField(rights, "a", true)
+                forceBoolField(rights, "b", false)
+                forceBoolField(rights, "c", true)
+                runCatching {
+                    val field = rights.javaClass.getDeclaredField("d")
+                    field.isAccessible = true
+                    if (field.get(rights) != "") field.set(rights, "")
+                }.onFailure { Log.e("reset cache_auth_reason failed: $it") }
+            }
+        }
+    }
+
+    private fun forceBoolField(obj: Any, name: String, value: Boolean) {
+        runCatching {
+            val field = obj.javaClass.getDeclaredField(name)
+            if (field.type != java.lang.Boolean.TYPE) return
+            field.isAccessible = true
+            if (field.getBoolean(obj) != value) field.setBoolean(obj, value)
+        }.onFailure { Log.e("forceBoolField $name failed: $it") }
     }
 
     private fun fixSeasonSectionsReply(reply: Any?): Any? {

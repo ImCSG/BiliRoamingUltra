@@ -1,6 +1,8 @@
 package me.iacn.biliroaming.hook
 
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import com.google.protobuf.any
 import me.iacn.biliroaming.*
 import me.iacn.biliroaming.BiliBiliPackage.Companion.instance
@@ -14,6 +16,8 @@ import me.iacn.biliroaming.utils.UposReplaceHelper.isPCdnUpos
 import me.iacn.biliroaming.utils.UposReplaceHelper.replaceUpos
 import me.iacn.biliroaming.utils.UposReplaceHelper.videoUposBackups
 import org.json.JSONObject
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
@@ -30,6 +34,19 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
         const val MAX_FNVAL = 16 or 64 or 128 or 256 or 512 or 1024 or 2048
         const val FAIL_CODE = -404
         val qnApplied = AtomicBoolean(false)
+
+        // 独立于 lastSeasonInfo 保存最近一次播放/下载请求里的 ep/season，
+        // 避免详情页或失败请求调用 lastSeasonInfo.clear() 后，下载浮层请求拿不到 ep_id。
+        var lastPlayEpId: Long = 0L
+        var lastPlaySeasonId: String? = null
+
+        fun rememberSeasonContext(extraContent: Map<String, String>) {
+            extraContent["ep_id"]?.takeIf { it.isNotBlank() && it != "0" }
+                ?.toLongOrNull()?.let { lastPlayEpId = it }
+            extraContent["season_id"]?.takeIf { it.isNotBlank() && it != "0" }
+                ?.let { lastPlaySeasonId = it }
+        }
+
         private const val PGC_ANY_MODEL_TYPE_URL =
             "type.googleapis.com/bilibili.app.playerunite.pgcanymodel.PGCAnyModel"
         private const val UGC_ANY_MODEL_TYPE_URL =
@@ -314,6 +331,9 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 instance.playViewUniteReqClass
             ) { param ->
                 val request = param.args[0]
+                runCatchingOrNull {
+                    rememberSeasonContext(request.callMethodAs<Map<String, String>>("getExtraContentMap"))
+                }
                 val bvid = request.callMethod("getBvid") as? String
                 // 换视频时重置，避免首页预加载把 qnApplied 消耗掉。
                 // PGC 的 bvid 恒为空，这里回退到 cid/aid 作为视频标识。
@@ -387,10 +407,9 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 }
 
                 val extraContent = request.callMethodAs<Map<String, String>>("getExtraContentMap")
-                val seasonId = extraContent["season_id"]?.takeIf { it.isNotBlank() && it != "0" }
-                    ?: lastSeasonInfo["season_id"] ?: "0"
-                val reqEpId = (extraContent["ep_id"]?.takeIf { it.isNotBlank() && it != "0" }?.toLongOrNull()
-                    ?: lastSeasonInfo["ep_id"]?.toLongOrNull() ?: 0L)
+                rememberSeasonContext(extraContent)
+                val seasonId = resolveSeasonId(extraContent)
+                val reqEpId = resolveReqEpId(extraContent)
                 if (!isDownload && seasonId == "0" && reqEpId == 0L)
                     return@hookAfterMethod
                 val supplement = supplementAny?.callMethod("getValue")
@@ -430,6 +449,9 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 instance.mossResponseHandlerClass
             ) { param ->
                 val request = param.args[0]
+                runCatchingOrNull {
+                    rememberSeasonContext(request.callMethodAs<Map<String, String>>("getExtraContentMap"))
+                }
                 val videoKey = requestVideoKey(request)
                 if (videoKey != null && videoKey != lastVideoKey) {
                     lastVideoKey = videoKey
@@ -488,10 +510,9 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
 
                     val extraContent =
                         request.callMethodAs<Map<String, String>>("getExtraContentMap")
-                    val seasonId = extraContent["season_id"]?.takeIf { it.isNotBlank() && it != "0" }
-                        ?: lastSeasonInfo["season_id"] ?: "0"
-                    val reqEpId = (extraContent["ep_id"]?.takeIf { it.isNotBlank() && it != "0" }?.toLongOrNull()
-                        ?: lastSeasonInfo["ep_id"]?.toLongOrNull() ?: 0L)
+                    rememberSeasonContext(extraContent)
+                    val seasonId = resolveSeasonId(extraContent)
+                    val reqEpId = resolveReqEpId(extraContent)
                     if (seasonId == "0" && reqEpId == 0L)
                         return@mossResponseHandlerReplaceProxyAsync null
                     val supplement = supplementAny?.callMethod("getValue")
@@ -525,6 +546,72 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 }
             }
         }
+        // 9.24+ 播放/下载请求还会走 com.bapis.bilibili.app.playerunite.v1.KPlayerMoss
+        // （Kotlinx proto + kf01 回调）。5 参 playViewUnite 是所有 K 请求的最终实现，
+        // 在这里拦截回调，处理下载（download>=1）以及带 ep_id/season_id 的 PGC 播放。
+        val kPlayerMoss = "com.bapis.bilibili.app.playerunite.v1.KPlayerMoss"
+            .findClassOrNull(mClassLoader)
+        if (kPlayerMoss != null) {
+            val kMethod = kPlayerMoss.declaredMethods.firstOrNull {
+                it.name == "playViewUnite" && it.parameterCount == 5 &&
+                        it.parameterTypes[3].name == "kf01" &&
+                        it.parameterTypes[4].name == "kotlinx.serialization.protobuf.ProtoBuf"
+            }
+            val kReplyClass = "com.bapis.bilibili.app.playerunite.v1.KPlayViewUniteReply"
+                .findClassOrNull(mClassLoader)
+            if (kMethod == null || kReplyClass == null) {
+                Log.d("KPlayerMoss hook: method=${kMethod != null} reply=${kReplyClass != null}")
+            } else {
+                Log.d("KPlayerMoss hook: installed")
+                kMethod.hookBeforeMethod { param ->
+                    val originalRequest = param.args[0] ?: return@hookBeforeMethod
+                    val request = runCatchingOrNull {
+                        PlayViewUniteReq.parseFrom(originalRequest.encodeKProto())
+                    }
+                    if (request == null || !request.hasVod()) return@hookBeforeMethod
+                    val extra = request.extraContentMap
+                    runCatchingOrNull { rememberSeasonContext(extra) }
+                    val vod = request.vod
+                    val isDownload = sPrefs.getBoolean("allow_download", false) && vod.download >= 1
+                    val isPgc = extra["ep_id"].orEmpty().let { it.isNotBlank() && it != "0" } ||
+                            extra["season_id"].orEmpty().let { it.isNotBlank() && it != "0" }
+                    Log.d(
+                        "KPlayerMoss before: download=${vod.download} cid=${vod.cid} " +
+                                "qn=${vod.qn} pgc=$isPgc extra=$extra"
+                    )
+                    if (!isDownload && !isPgc) return@hookBeforeMethod
+                    val callback = param.args[3] ?: return@hookBeforeMethod
+                    val kVideoVod = originalRequest.callMethodOrNull("getVod")
+                    if (kVideoVod != null) {
+                        if (isDownload) {
+                            val fnval = kVideoVod.getIntFieldOrNull("e")
+                            if (!sPrefs.getBoolean("fix_download", false) || fnval == null || fnval <= 1) {
+                                kVideoVod.forceIntField("e", MAX_FNVAL)
+                                kVideoVod.forceBooleanField("h", true)
+                            }
+                            kVideoVod.forceIntField("f", 0)
+                        } else if (halfScreenQuality != 0 || fullScreenQuality != 0) {
+                            kVideoVod.forceIntField("e", MAX_FNVAL)
+                            kVideoVod.forceBooleanField("h", true)
+                            val currentQn = kVideoVod.getLongFieldOrNull("c") ?: 0L
+                            if (halfScreenQuality != 0 &&
+                                (currentQn == 0L || qnApplied.compareAndSet(false, true))
+                            ) {
+                                if (halfScreenQuality != 1) {
+                                    kVideoVod.forceLongField("c", halfScreenQuality.toLong())
+                                } else {
+                                    defaultQn?.let { kVideoVod.forceLongField("c", it.toLong()) }
+                                }
+                            }
+                        }
+                    }
+                    param.args[3] = proxyKPlayerCallback(
+                        callback, kMethod.parameterTypes[3], originalRequest,
+                        kReplyClass, isDownload, blockBangumiPageAds
+                    )
+                }
+            }
+        }
         instance.playURLMossClass?.hookBeforeMethod(
             if (instance.useNewMossFunc) "executePlayView" else "playView",
             instance.playViewReqClass
@@ -549,6 +636,243 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 }
             }
         }
+    }
+
+    private fun Any.encodeKProto(): ByteArray {
+        val serializer = javaClass.getStaticObjectField("Companion")
+            ?.callMethod("serializer") ?: error("no serializer for $javaClass")
+        val protoBuf = "kotlinx.serialization.protobuf.ProtoBuf".on(mClassLoader)
+            ?.getStaticObjectField("Default") ?: error("no ProtoBuf.Default")
+        return protoBuf.callMethodAs("encodeToByteArray", serializer, this)
+    }
+
+    private fun ByteArray.decodeKProto(clazz: Class<*>): Any? {
+        val serializer = clazz.getStaticObjectField("Companion")
+            ?.callMethod("serializer") ?: return null
+        val protoBuf = "kotlinx.serialization.protobuf.ProtoBuf".on(mClassLoader)
+            ?.getStaticObjectField("Default") ?: return null
+        return protoBuf.callMethodOrNull("decodeFromByteArray", serializer, this)
+    }
+
+    private fun Any.forceIntField(name: String, value: Int) {
+        runCatching {
+            val field = javaClass.getDeclaredField(name)
+            if (field.type != Integer.TYPE) return
+            field.isAccessible = true
+            if (field.getInt(this) != value) {
+                field.setInt(this, value)
+                Log.d("forceIntField $name: ${field.getInt(this)}")
+            }
+        }.onFailure { Log.e("forceIntField $name failed: $it") }
+    }
+
+    private fun Any.forceLongField(name: String, value: Long) {
+        runCatching {
+            val field = javaClass.getDeclaredField(name)
+            if (field.type != Long::class.javaPrimitiveType) return
+            field.isAccessible = true
+            if (field.getLong(this) != value) {
+                field.setLong(this, value)
+                Log.d("forceLongField $name: ${field.getLong(this)}")
+            }
+        }.onFailure { Log.e("forceLongField $name failed: $it") }
+    }
+
+    private fun Any.forceBooleanField(name: String, value: Boolean) {
+        runCatching {
+            val field = javaClass.getDeclaredField(name)
+            if (field.type != Boolean::class.javaPrimitiveType) return
+            field.isAccessible = true
+            if (field.getBoolean(this) != value) {
+                field.setBoolean(this, value)
+                Log.d("forceBooleanField $name: ${field.getBoolean(this)}")
+            }
+        }.onFailure { Log.e("forceBooleanField $name failed: $it") }
+    }
+
+    private fun resolveSeasonId(extraContent: Map<String, String>): String =
+        extraContent["season_id"]?.takeIf { it.isNotBlank() && it != "0" }
+            ?: lastSeasonInfo["season_id"]?.takeIf { it.isNotBlank() && it != "0" }
+            ?: lastPlaySeasonId
+            ?: "0"
+
+    private fun resolveReqEpId(extraContent: Map<String, String>): Long =
+        extraContent["ep_id"]?.takeIf { it.isNotBlank() && it != "0" }?.toLongOrNull()
+            ?: lastSeasonInfo["ep_id"]?.toLongOrNull()
+            ?: lastSeasonInfo["epid"]?.toLongOrNull()
+            ?: lastPlayEpId
+
+    private fun proxyKPlayerCallback(
+        original: Any,
+        callbackClass: Class<*>,
+        kRequest: Any,
+        kReplyClass: Class<*>,
+        isDownload: Boolean,
+        blockBangumiPageAds: Boolean
+    ): Any {
+        if (!callbackClass.isInterface) {
+            Log.e("KPlayerMoss: callback ${callbackClass.name} is not an interface")
+            return original
+        }
+        val mainHandler = Handler(Looper.getMainLooper())
+        val pending = AtomicBoolean(false)
+        return Proxy.newProxyInstance(callbackClass.classLoader, arrayOf(callbackClass)) { _,
+                                                                                       method, args ->
+            when (method.name) {
+                "onNext" -> {
+                    val reply = args?.getOrNull(0)
+                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                        pending.set(true)
+                        Thread {
+                            val newReply = runCatchingOrNull {
+                                processKPlayViewReply(
+                                    kRequest, reply, kReplyClass, isDownload, blockBangumiPageAds
+                                )
+                            }
+                            mainHandler.post {
+                                runCatching {
+                                    val toSend = newReply ?: reply
+                                    if (toSend != null) original.callMethod("onNext", toSend)
+                                    original.callMethod("onCompleted")
+                                }.onFailure { Log.e("KPlayerMoss onNext failed: $it") }
+                                pending.set(false)
+                            }
+                        }.start()
+                        null
+                    } else {
+                        val newReply = runCatchingOrNull {
+                            processKPlayViewReply(
+                                kRequest, reply, kReplyClass, isDownload, blockBangumiPageAds
+                            )
+                        } ?: reply
+                        original.callMethod("onNext", newReply)
+                        null
+                    }
+                }
+
+                "onError" -> {
+                    val error = args?.getOrNull(0)
+                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                        pending.set(true)
+                        Thread {
+                            val newReply = runCatchingOrNull {
+                                processKPlayViewReply(
+                                    kRequest, null, kReplyClass, isDownload, blockBangumiPageAds
+                                )
+                            }
+                            mainHandler.post {
+                                runCatching {
+                                    if (newReply != null) {
+                                        original.callMethod("onNext", newReply)
+                                        original.callMethod("onCompleted")
+                                    } else {
+                                        original.callMethod("onError", error)
+                                    }
+                                }.onFailure { Log.e("KPlayerMoss onError failed: $it") }
+                                pending.set(false)
+                            }
+                        }.start()
+                        null
+                    } else {
+                        val newReply = runCatchingOrNull {
+                            processKPlayViewReply(
+                                kRequest, null, kReplyClass, isDownload, blockBangumiPageAds
+                            )
+                        }
+                        if (newReply != null) {
+                            original.callMethod("onNext", newReply)
+                            original.callMethod("onCompleted")
+                        } else {
+                            original.callMethod("onError", error)
+                        }
+                        null
+                    }
+                }
+
+                "onCompleted" -> {
+                    if (pending.compareAndSet(true, false)) null
+                    else {
+                        if (args == null) method.invoke(original)
+                        else method.invoke(original, *args)
+                    }
+                }
+
+                else -> try {
+                    if (args == null) method.invoke(original)
+                    else method.invoke(original, *args)
+                } catch (e: InvocationTargetException) {
+                    throw e.cause ?: e
+                }
+            }
+        }
+    }
+
+    private fun processKPlayViewReply(
+        kRequest: Any,
+        kReply: Any?,
+        kReplyClass: Class<*>,
+        isDownload: Boolean,
+        blockBangumiPageAds: Boolean
+    ): Any? {
+        val req = runCatching {
+            PlayViewUniteReq.parseFrom(kRequest.encodeKProto())
+        }.onFailure { Log.e("KPlayerMoss: parse request failed: $it") }.getOrNull() ?: return kReply
+        val responseJ = runCatching {
+            if (kReply != null) PlayViewUniteReply.parseFrom(kReply.encodeKProto())
+            else PlayViewUniteReply.getDefaultInstance()
+        }.onFailure { Log.e("KPlayerMoss: parse reply failed: $it") }.getOrNull() ?: return kReply
+        Log.d(
+            "KPlayerMoss reply: isDownload=$isDownload hasVodInfo=${responseJ.hasVodInfo()} " +
+                    "hasSupplement=${responseJ.hasSupplement()} hasPlayArc=${responseJ.hasPlayArc()}"
+        )
+        val supplementAny = if (responseJ.hasSupplement()) responseJ.supplement else null
+        val typeUrl = supplementAny?.typeUrl
+        val reqCid = if (req.hasVod()) req.vod.cid else 0L
+        val respCid = if (responseJ.hasPlayArc()) responseJ.playArc.cid else 0L
+        val isThai = reqCid != 0L && reqCid != respCid
+        val extraContent = req.extraContentMap
+        rememberSeasonContext(extraContent)
+        val seasonId = resolveSeasonId(extraContent)
+        val reqEpId = resolveReqEpId(extraContent)
+        val isPgc = typeUrl == PGC_ANY_MODEL_TYPE_URL || isThai
+        // 与标准 PlayerMoss hook 一致：PGCM 以外的 UGC 播放不处理；UGC 下载只修正下载参数
+        if (!isPgc && !isDownload) return kReply
+        val hasIds = seasonId != "0" || reqEpId != 0L
+        if (!isDownload && !hasIds) return kReply
+        val supplement = supplementAny?.value?.toByteArray()
+            ?.runCatchingOrNull { PlayViewReply.parseFrom(this) } ?: playViewReply {}
+        val needProxy = isPgc && hasIds && (needProxyUnite(responseJ, supplement) || isThai)
+        Log.d("KPlayerMoss reply: seasonId=$seasonId reqEpId=$reqEpId needProxy=$needProxy")
+        val newResponse = if (needProxy) {
+            try {
+                val (thaiSeason, thaiEp) = getSeasonLazy(seasonId, reqEpId)
+                val content = getPlayUrl(reconstructQueryUnite(req, supplement, thaiEp))
+                content?.let {
+                    if (isDownload) {
+                        Log.toast("已从代理服务器获取缓存地址\n如失败可去漫游设置中测速并设置 UPOS")
+                    } else {
+                        Log.toast("已从代理服务器获取播放地址\n如加载缓慢或黑屏，可去漫游设置中测速并设置 UPOS")
+                    }
+                    reconstructResponseUnite(
+                        req, responseJ, supplement, it, isDownload, thaiSeason, thaiEp
+                    )
+                } ?: throw CustomServerException(mapOf("未知错误" to "请检查哔哩漫游设置中解析服务器设置。"))
+            } catch (e: Throwable) {
+                Log.e("KPlayerMoss: proxy failed: $e")
+                Log.toast("请求解析服务器发生错误: ${e.message}", alsoLog = true)
+                null
+            }
+        } else if (isDownload) {
+            fixDownloadProtoUnite(responseJ)
+        } else if (blockBangumiPageAds) {
+            purifyViewInfo(responseJ, supplement)
+        } else null
+        if (newResponse == null) return kReply
+        val bytes = runCatchingOrNull { newResponse.callMethodAs<ByteArray>("toByteArray") }
+            ?: return kReply
+        return bytes.decodeKProto(kReplyClass)?.also {
+            Log.d("KPlayerMoss: response patched")
+        } ?: kReply
     }
 
     private fun getSeasonLazy(
