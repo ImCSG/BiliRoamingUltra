@@ -560,7 +560,12 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
             // 9.24+ 下载浮层改走 KViewMoss（Kotlin 序列化 + kf01 回调），
             // 必须在这里把 KSeasonSectionsReply 中剧集的下载权限一并放开。
             "com.bapis.bilibili.pgc.gateway.view.v1.KViewMoss".from(mClassLoader)?.run {
-                val kf01 = "kf01".from(mClassLoader) ?: return@run
+                val kf01 = "kf01".from(mClassLoader)
+                if (kf01 == null) {
+                    Log.e("KViewMoss hook: kf01 not found")
+                    return@run
+                }
+                Log.d("KViewMoss hook: class found, kf01=$kf01")
                 listOf("seasonSections", "seasonSectionsForCache").forEach { methodName ->
                     runCatching {
                         hookBeforeMethod(
@@ -568,11 +573,12 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                             "com.bapis.bilibili.pgc.gateway.view.v1.KSeasonSectionsReq",
                             kf01
                         ) { param ->
+                            Log.d("KViewMoss $methodName(req, kf01) called, args=${param.args.size}")
                             if (param.args.size > 1) {
                                 param.args[1] = proxyKSeasonCallback(param.args[1])
                             }
-                        }
-                    }
+                        }.also { Log.d("KViewMoss hook $methodName(req, kf01) installed=${it != null}") }
+                    }.onFailure { Log.e("KViewMoss hook $methodName(req, kf01) failed: $it") }
                     runCatching {
                         hookBeforeMethod(
                             methodName,
@@ -582,13 +588,14 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                             kf01,
                             "kotlinx.serialization.protobuf.ProtoBuf"
                         ) { param ->
+                            Log.d("KViewMoss $methodName(generic) called, args=${param.args.size}")
                             if (param.args.size > 3) {
                                 param.args[3] = proxyKSeasonCallback(param.args[3])
                             }
-                        }
-                    }
+                        }.also { Log.d("KViewMoss hook $methodName(generic) installed=${it != null}") }
+                    }.onFailure { Log.e("KViewMoss hook $methodName(generic) failed: $it") }
                 }
-            }
+            } ?: Log.e("KViewMoss hook: class not found")
         }
     }
 
@@ -597,7 +604,10 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
         val iface = "kf01".from(mClassLoader) ?: return callback
         return Proxy.newProxyInstance(iface.classLoader, arrayOf(iface)) { proxy, method, args ->
             if (method.name == "onNext" && args != null && args.isNotEmpty()) {
+                Log.d("KViewMoss onNext: reply=${args[0]?.javaClass?.name}")
                 fixKSeasonSectionsReply(args[0])?.let { args[0] = it }
+            } else if (method.name == "onError") {
+                Log.d("KViewMoss onError: ${args?.getOrNull(0)}")
             }
             try {
                 if (args == null) method.invoke(callback)
@@ -625,6 +635,7 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
         runCatching {
             val sections = reply.callMethodOrNullAs<List<Any>>("getSections")
                 ?: return fixSeasonSectionsReply(reply)
+            Log.d("fixKSeasonSectionsReply: sections=${sections.size} class=${reply.javaClass.name}")
             sections.forEach { section ->
                 val episodes = section.callMethodOrNullAs<List<Any>>("getEpisodes")
                     ?: return@forEach
@@ -633,12 +644,15 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                     if (rights.callMethodOrNullAs<Int>("getAllowDownload") == 1) return@forEach
                     // com.bapis.bilibili.app.viewunite.common.a3
                     // a=allowDownload b=allowReview c=canWatch e=allowDm f=allowDemand g=areaLimit
+                    // h=cacheAuth i=cacheAuthReason
                     forceIntField(rights, "a", 1)
                     forceIntField(rights, "b", 1)
                     forceIntField(rights, "c", 1)
                     forceIntField(rights, "e", 1)
                     forceIntField(rights, "f", 1)
                     forceIntField(rights, "g", 0)
+                    forceIntField(rights, "h", 1)
+                    forceStringField(rights, "i", "")
                 }
             }
         }.onFailure { Log.e("fixKSeasonSectionsReply failed: $it") }
@@ -659,11 +673,21 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
      * a=allow_download、b=area_limit、c=can_cache、d=cache_auth_reason。
      */
     private fun fixDownloadSectionsReply(reply: Any) {
-        val sections = reply.getObjectFieldOrNull("a") as? List<*> ?: return
+        val sections = reply.getObjectFieldOrNull("a") as? List<*> ?: run {
+            Log.e("fixDownloadSectionsReply: field a is not List, fields=${reply.javaClass.declaredFields.map { it.name + ":" + it.type.name }}")
+            return
+        }
+        var epCount = 0
+        var rightsCount = 0
         sections.forEach { section ->
             val episodes = section?.getObjectFieldOrNull("h") as? List<*> ?: return@forEach
+            epCount += episodes.size
             episodes.forEach { episode ->
                 val rights = episode?.getObjectFieldOrNull("y") ?: return@forEach
+                rightsCount++
+                if (rightsCount == 1) {
+                    Log.d("fixDownloadSectionsReply: sections=${sections.size} eps=${episodes.size} rights before=${rights.toString()}")
+                }
                 forceBoolField(rights, "a", true)
                 forceBoolField(rights, "b", false)
                 forceBoolField(rights, "c", true)
@@ -674,6 +698,16 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 }.onFailure { Log.e("reset cache_auth_reason failed: $it") }
             }
         }
+        Log.d("fixDownloadSectionsReply: sections=${sections.size} eps=$epCount rights=$rightsCount")
+    }
+
+    private fun forceStringField(obj: Any, name: String, value: String) {
+        runCatching {
+            val field = obj.javaClass.getDeclaredField(name)
+            if (field.type != String::class.java) return
+            field.isAccessible = true
+            if (field.get(obj) != value) field.set(obj, value)
+        }.onFailure { Log.e("forceStringField $name failed: $it") }
     }
 
     private fun forceBoolField(obj: Any, name: String, value: Boolean) {
