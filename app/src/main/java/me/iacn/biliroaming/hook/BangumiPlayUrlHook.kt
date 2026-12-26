@@ -47,6 +47,26 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 ?.let { lastPlaySeasonId = it }
         }
 
+        // 离线播放缓存时请求里可能不带 extraContent（ep/season 为空），
+        // 用 cid -> (seasonId, epId) 记住下载阶段见过的番剧信息，作为回退。
+        private val cidEpisodeMap = object : LinkedHashMap<Long, Pair<String, Long>>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Pair<String, Long>>?) =
+                size > 200
+        }
+
+        fun rememberCidContext(cid: Long, extraContent: Map<String, String>) {
+            val epId = extraContent["ep_id"]?.takeIf { it.isNotBlank() && it != "0" }
+                ?.toLongOrNull() ?: 0L
+            val seasonId = extraContent["season_id"]?.takeIf { it.isNotBlank() && it != "0" }
+            if (cid <= 0L || epId == 0L || seasonId == null) return
+            synchronized(cidEpisodeMap) { cidEpisodeMap[cid] = seasonId to epId }
+        }
+
+        fun lookupCidContext(cid: Long): Pair<String, Long>? {
+            if (cid <= 0L) return null
+            return synchronized(cidEpisodeMap) { cidEpisodeMap[cid] }
+        }
+
         private const val PGC_ANY_MODEL_TYPE_URL =
             "type.googleapis.com/bilibili.app.playerunite.pgcanymodel.PGCAnyModel"
         private const val UGC_ANY_MODEL_TYPE_URL =
@@ -331,9 +351,8 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 instance.playViewUniteReqClass
             ) { param ->
                 val request = param.args[0]
-                runCatchingOrNull {
-                    rememberSeasonContext(request.callMethodAs<Map<String, String>>("getExtraContentMap"))
-                }
+                val extraMap = request.callMethodAs<Map<String, String>>("getExtraContentMap")
+                runCatchingOrNull { rememberSeasonContext(extraMap) }
                 val bvid = request.callMethod("getBvid") as? String
                 // 换视频时重置，避免首页预加载把 qnApplied 消耗掉。
                 // PGC 的 bvid 恒为空，这里回退到 cid/aid 作为视频标识。
@@ -343,9 +362,14 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                     qnApplied.set(false)
                 }
                 val vod = request.callMethod("getVod") ?: return@hookBeforeMethod
+                val reqCid0 = vod.callMethodAs<Long>("getCid")
+                rememberCidContext(reqCid0, extraMap)
                 Log.d(
                     "PlayerMoss before: bvid=$bvid qn=${vod.callMethodAs<Long>("getQn")} " +
-                            "half=$halfScreenQuality full=$fullScreenQuality"
+                            "half=$halfScreenQuality full=$fullScreenQuality " +
+                            "cid=$reqCid0 aid=${vod.callMethodAs<Long>("getAid")} " +
+                            "download=${vod.callMethodAs<Int>("getDownload")} " +
+                            "fnval=${vod.callMethodAs<Int>("getFnval")} extra=$extraMap"
                 )
                 isDownload = sPrefs.getBoolean("allow_download", false)
                         && vod.callMethodAs<Int>("getDownload") >= 1
@@ -379,8 +403,10 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 if (instance.useNewMossFunc) "executePlayViewUnite" else "playViewUnite",
                 instance.playViewUniteReqClass
             ) { param ->
-                if (instance.networkExceptionClass?.isInstance(param.throwable) == true)
+                if (instance.networkExceptionClass?.isInstance(param.throwable) == true) {
+                    Log.d("PlayerMoss after: networkException ${param.throwable}")
                     return@hookAfterMethod
+                }
                 val request = param.args[0]
                 val response =
                     param.result ?: "com.bapis.bilibili.app.playerunite.v1.PlayViewUniteReply"
@@ -399,23 +425,53 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 val respCid = responsePlayArc?.callMethodAs<Long>("getCid")
 
                 val isThai = reqCid != 0.toLong() && reqCid != respCid
+                val extraContent = request.callMethodAs<Map<String, String>>("getExtraContentMap")
+                val extraPgc = extraContent["ep_id"].orEmpty().let { it.isNotBlank() && it != "0" } ||
+                        extraContent["season_id"].orEmpty().let { it.isNotBlank() && it != "0" }
+                val cidMapped = lookupCidContext(reqCid ?: 0L)
                 // if it is download request
                 // can't skip
-                if (!isDownload && param.result != null && typeUrl != PGC_ANY_MODEL_TYPE_URL && !isThai
+                if (!isDownload && param.result != null && typeUrl != PGC_ANY_MODEL_TYPE_URL &&
+                    !isThai && !extraPgc && cidMapped == null
                 ) {
+                    Log.d(
+                        "PlayerMoss after: skip non-pgc result=${param.result != null} " +
+                                "typeUrl=$typeUrl isDownload=$isDownload isThai=$isThai " +
+                                "reqCid=$reqCid respCid=$respCid extra=$extraContent"
+                    )
                     return@hookAfterMethod
                 }
 
-                val extraContent = request.callMethodAs<Map<String, String>>("getExtraContentMap")
                 rememberSeasonContext(extraContent)
-                val seasonId = resolveSeasonId(extraContent)
-                val reqEpId = resolveReqEpId(extraContent)
-                if (!isDownload && seasonId == "0" && reqEpId == 0L)
-                    return@hookAfterMethod
+                var seasonId = extraContent["season_id"]?.takeIf { it.isNotBlank() && it != "0" }
+                var reqEpId = extraContent["ep_id"]?.takeIf { it.isNotBlank() && it != "0" }
+                    ?.toLongOrNull() ?: 0L
+                if ((seasonId == null || reqEpId == 0L) && cidMapped != null) {
+                    seasonId = cidMapped.first
+                    reqEpId = cidMapped.second
+                }
+                if (seasonId == null) seasonId = resolveSeasonId(extraContent)
+                if (reqEpId == 0L) reqEpId = resolveReqEpId(extraContent)
                 val supplement = supplementAny?.callMethod("getValue")
                     ?.callMethodAs<ByteArray>("toByteArray")
                     ?.runCatchingOrNull { PlayViewReply.parseFrom(this) } ?: playViewReply {}
-                if (needProxyUnite(response, supplement) || isThai) {
+                if (!isDownload && seasonId == "0" && reqEpId == 0L) {
+                    Log.d(
+                        "PlayerMoss after: no season/ep, skip typeUrl=$typeUrl reqCid=$reqCid " +
+                                "respCid=$respCid isThai=$isThai extra=$extraContent"
+                    )
+                    return@hookAfterMethod
+                }
+                val needProxy = needProxyUnite(response, supplement) || isThai
+                Log.d(
+                    "PlayerMoss after: seasonId=$seasonId reqEpId=$reqEpId isDownload=$isDownload " +
+                            "typeUrl=$typeUrl isThai=$isThai needProxy=$needProxy " +
+                            "hasVodInfo=${response.callMethodAs<Boolean>("hasVodInfo")} " +
+                            "dialog=${supplement.viewInfo.dialog.type} " +
+                            "endDialog=${supplement.viewInfo.endPage.dialog.type} " +
+                            "extra=$extraContent"
+                )
+                if (needProxy) {
                     try {
                         val serializedRequest = request.callMethodAs<ByteArray>("toByteArray")
                         val req = PlayViewUniteReq.parseFrom(serializedRequest)
@@ -572,6 +628,7 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                     val extra = request.extraContentMap
                     runCatchingOrNull { rememberSeasonContext(extra) }
                     val vod = request.vod
+                    runCatchingOrNull { rememberCidContext(vod.cid, extra) }
                     val isDownload = sPrefs.getBoolean("allow_download", false) && vod.download >= 1
                     val isPgc = extra["ep_id"].orEmpty().let { it.isNotBlank() && it != "0" } ||
                             extra["season_id"].orEmpty().let { it.isNotBlank() && it != "0" }
