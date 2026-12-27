@@ -36,7 +36,8 @@ BiliRoamingUltra 基于 **BiliRoaming 1.7.0** 原版源码适配维护，经测�
 
 - 需要 root + LSPosed 环境；无 root 可使用 LSPatch 等方式将模块集成进哔哩哔哩后使用。
 - 经测试适配的客户端：哔哩哔哩 Android **9.24.0 - 9.25.0**（`tv.danmaku.bili`）、哔哩哔哩 HD **2.5.1**（`tv.danmaku.bilibilihd`）。
-- Releases 中同时提供内置模块版 APK（`BiliBili_9.25.0_BuiltIn_Ultra*.apk`，哔哩哔哩 9.25.0 内置模块），无需 root / LSPosed，可直接覆盖安装。
+- Releases 中同时提供内置模块版 APK（`BiliBili_9.25.0_BuiltIn_Ultra*.apk`，哔哩哔哩 9.25.0 内置模块），无需 root / LSPosed。
+  - **建议：安装内置版前，请先卸载设备上的旧版本；若未卸载，可能会出现闪退、黑屏或无法打开等问题。**
 
 # 使用说明
 
