@@ -38,10 +38,10 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
     /** 「我的」页适配器里存放菜单数据的字段（可能为 null）。 */
     private var mineAdapterDataField: java.lang.reflect.Field? = null
 
-    /** 已挂过长按入口的底部「我的」标签视图（弱引用）。 */
-    private var mineTabViewRef: java.lang.ref.WeakReference<View>? = null
+    /** 最近一次记录「我的」页路由请求的时间（诊断节流）。 */
+    private var lastMineRouteLogAt = 0L
 
-    /** 底部标签长按入口是否已提示过失败（避免刷屏）。 */
+    /** 底部标签候选是否已记录（避免每次 onResume 刷屏）。 */
     @Volatile
     private var bottomTabEntryReported = false
 
@@ -135,8 +135,8 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
             // TextView，旧的长按查找找不到候选；改用触摸事件观察兜底（不拦截原事件）。
             runCatching { installMineTabTouchLongPress() }
                 .onFailure { Log.d("SettingHook: 底部标签触摸长按安装失败 $it") }
-            // 底部「我的」标签长按入口：原先在同一个 onResume 上又单独挂了一个 hook（报告 D-08），
-            // 这里合并为一个 hook，两项行为都保留。
+            // 底部「我的」标签候选只做诊断记录（1.0.8 在这里改写 View 的 longClick 状态，
+            // 可能抢走标签文字的点击事件，1.0.9 起不再改动 View 树）。
             activity.window?.decorView?.postDelayed({
                 runCatching {
                     installMineTabLongPress(activity)
@@ -259,7 +259,11 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
         }.forEach { method ->
             runCatching {
                 method.hookAfterMethod { param ->
-                    if (param.args[0] != SETTING_URI) return@hookAfterMethod
+                    val uri = param.args[0] as? String ?: return@hookAfterMethod
+                    if (uri != SETTING_URI) {
+                        logMineRoute("toRouteRequest", uri)
+                        return@hookAfterMethod
+                    }
                     val activity = lastResumedActivityRef?.get() ?: return@hookAfterMethod
                     Log.d("SettingHook: 通过 toRouteRequest 拦截打开设置")
                     showSettingOnce(activity)
@@ -268,6 +272,15 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
             }.onFailure { Log.d("SettingHook: toRouteRequest hook 失败 $it") }
         }
         Log.d("SettingHook: toRouteRequest 钩子=$hooks")
+    }
+
+    /** 仅记录「我的」页相关路由请求（节流 1 秒），用于排查点击底部「我的」不跳转。 */
+    private fun logMineRoute(source: String, uri: String) {
+        if (!uri.contains("user_center/mine") && !uri.startsWith("bilibili://user_center")) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastMineRouteLogAt < 1000L) return
+        lastMineRouteLogAt = now
+        Log.d("SettingHook: 路由诊断 $source uri=${uri.take(120)}")
     }
 
     /**
@@ -415,6 +428,7 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                         } ?: return@runCatching
                         val uriText = data.toString()
                         if (uriText != SETTING_URI && !uriText.startsWith("$SETTING_URI?")) {
+                            logMineRoute("routeTo", uriText)
                             return@runCatching
                         }
                         val activity = findActivityFrom(param.args[1]) ?: return@runCatching
@@ -423,6 +437,27 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                         param.result = null
                     }.onFailure { Log.d("SettingHook: HD 路由拦截失败 $it") }
                 }
+                // 记录「我的」页路由的返回结果（OK/NOT_FOUND/...），只读不改
+                runCatching {
+                    method.hookAfterMethod { param ->
+                        runCatching {
+                            val resp = param.result ?: return@runCatching
+                            val code = runCatchingOrNull {
+                                resp.callMethodAs<Any?>("component1")?.toString()
+                            }
+                            val msg = runCatchingOrNull {
+                                resp.callMethodAs<Any?>("component3")?.toString()
+                            }
+                            val req = param.args[0] ?: return@runCatching
+                            val uriText = runCatchingOrNull {
+                                req.callMethodAs<Any?>("getData")?.toString()
+                            } ?: return@runCatching
+                            if (uriText.contains("user_center/mine") || uriText.startsWith("bilibili://user_center")) {
+                                Log.d("SettingHook: 路由诊断 routeTo 返回 code=$code msg=${(msg ?: "").take(80)}")
+                            }
+                        }
+                    }
+                }.onFailure { Log.d("SettingHook: 路由诊断 after hook 失败 $it") }
                 hooks++
             }.onFailure { Log.d("SettingHook: HD 路由 hook 失败 $it") }
         }
@@ -673,12 +708,13 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
     }
 
     /**
-     * 底部「我的」标签长按打开模块设置。
+     * 记录底部「我的」标签候选视图（只做诊断，不再改动任何视图）。
      *
-     * 9.8.0 的「我的」页存在三套实现（V1 RecyclerView / V2、V3 Compose），
-     * 不同账号/设备可能命中不同实现，菜单适配器注入在 Compose 实现上无法生效。
-     * 这条入口不依赖「我的」页内部结构，任何实现下都能打开设置。
-     * 触发时机已合并进 startHook 里的 mainActivity.onResume hook（报告 D-08）。
+     * 1.0.8 曾给候选 TextView 及其祖先设置 `isLongClickable` / `setOnLongClickListener`：
+     * 若标签文字本身不在可点击容器上，该 TextView 变成 longClickable 后会消费 DOWN 并成为
+     * 触摸目标，父容器的点击监听收不到事件，导致点「我的」文字不跳转（1.0.8 报告的
+     * 「点好多次都不跳转」问题）。长按入口改由 [installMineTabTouchLongPress] 的触摸观察实现，
+     * 不再修改 View 树。
      */
     private fun installMineTabLongPress(activity: Activity) {
         val decor = activity.window?.decorView ?: return
@@ -687,43 +723,24 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
         if (candidates.isEmpty()) {
             if (!bottomTabEntryReported) {
                 bottomTabEntryReported = true
-                Log.d("SettingHook: 未找到底部「我的」标签（稍后重试）")
+                Log.d("SettingHook: 未找到底部「我的」标签候选")
             }
             return
         }
-        // 不只挂在文字 TextView 上：把文字所在的那一个 tab 项（宽度不超过屏宽一半的祖先容器）
-        // 一起挂上，这样长按图标区域也能触发（部分用户长按的是图标不是文字）。
-        var attached = 0
-        var firstTarget: View? = null
-        for (candidate in candidates) {
-            var view: View? = candidate
-            var depth = 0
-            while (view != null && depth <= 5) {
-                if (view !== decor && view.width > 0 && view.height > 0 &&
-                    view.width <= decor.width * 0.5
-                ) {
-                    if (firstTarget == null) firstTarget = view
-                    view.isLongClickable = true
-                    view.setOnLongClickListener {
-                        Log.d("SettingHook: 通过底部「我的」标签长按打开设置")
-                        SettingDialog.show(activity)
-                        true
-                    }
-                    attached++
-                }
-                val parent = view.parent
-                if (parent !is View || parent === decor) break
-                if (parent.width > decor.width * 0.5) break
-                view = parent
-                depth++
-            }
+        if (bottomTabEntryReported) return
+        bottomTabEntryReported = true
+        val desc = candidates.joinToString(" | ") { c ->
+            val label = when (c) {
+                is android.widget.TextView -> c.text?.toString()
+                else -> c.contentDescription?.toString()
+            }.orEmpty()
+            val loc = IntArray(2)
+            c.getLocationOnScreen(loc)
+            val parent = c.parent as? View
+            "${c.javaClass.name}「$label」(${c.width}x${c.height}@${loc[0]},${loc[1]}) " +
+                    "parent=${parent?.javaClass?.name}(clickable=${parent?.isClickable})"
         }
-        if (attached == 0) {
-            Log.d("SettingHook: 底部标签长按入口未挂上（候选=${candidates.size}）")
-            return
-        }
-        firstTarget?.let { mineTabViewRef = java.lang.ref.WeakReference(it) }
-        Log.d("SettingHook: 已为底部「我的」标签安装长按设置入口（候选=${candidates.size} 挂载点=$attached）")
+        Log.d("SettingHook: 底部「我的」标签候选=${candidates.size}：$desc")
     }
 
     /** 在视图树底部区域按文字/描述「我的」收集底部标签候选视图。 */
