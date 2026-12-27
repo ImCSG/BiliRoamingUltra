@@ -603,20 +603,32 @@ class BangumiPlayUrlHook(classLoader: ClassLoader) : BaseHook(classLoader) {
             }
         }
         // 9.24+ 播放/下载请求还会走 com.bapis.bilibili.app.playerunite.v1.KPlayerMoss
-        // （Kotlinx proto + kf01 回调）。5 参 playViewUnite 是所有 K 请求的最终实现，
+        // （Kotlinx proto + 回调接口）。5 参 playViewUnite 是所有 K 请求的最终实现，
         // 在这里拦截回调，处理下载（download>=1）以及带 ep_id/season_id 的 PGC 播放。
+        // 回调接口名会随版本混淆（9.24 为 kf01，9.25 为 xf11），不能写死类名，
+        // 按签名匹配：第 1 参为 Object、第 4 参为回调接口、第 5 参为 ProtoBuf。
         val kPlayerMoss = "com.bapis.bilibili.app.playerunite.v1.KPlayerMoss"
             .findClassOrNull(mClassLoader)
         if (kPlayerMoss != null) {
             val kMethod = kPlayerMoss.declaredMethods.firstOrNull {
                 it.name == "playViewUnite" && it.parameterCount == 5 &&
-                        it.parameterTypes[3].name == "kf01" &&
+                        it.parameterTypes[0] == Any::class.java &&
+                        it.parameterTypes[3].isInterface &&
                         it.parameterTypes[4].name == "kotlinx.serialization.protobuf.ProtoBuf"
             }
             val kReplyClass = "com.bapis.bilibili.app.playerunite.v1.KPlayViewUniteReply"
                 .findClassOrNull(mClassLoader)
             if (kMethod == null || kReplyClass == null) {
-                Log.d("KPlayerMoss hook: method=${kMethod != null} reply=${kReplyClass != null}")
+                Log.d(
+                    "KPlayerMoss hook: method=${kMethod != null} reply=${kReplyClass != null} " +
+                            "methods=${
+                                kPlayerMoss.declaredMethods.filter { it.name == "playViewUnite" }
+                                    .joinToString(",") { m ->
+                                        "${m.parameterCount}:" +
+                                                m.parameterTypes.joinToString("/") { it.name }
+                                    }
+                            }"
+                )
             } else {
                 Log.d("KPlayerMoss hook: installed")
                 kMethod.hookBeforeMethod { param ->

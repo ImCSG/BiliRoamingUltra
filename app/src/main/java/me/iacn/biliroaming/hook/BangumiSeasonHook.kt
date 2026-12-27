@@ -499,10 +499,11 @@ class BangumiSeasonHook(classLoader: ClassLoader) : BaseHook(classLoader) {
         if (sPrefs.getBoolean("hidden", false) &&
             (sPrefs.getBoolean("search_area_bangumi", false)
                     || sPrefs.getBoolean("search_area_movie", false))
-        ) {
-            val mossResponseHandlerClass = instance.mossResponseHandlerClass ?: return
+        ) run {
+            // 缺类时只跳过搜索净化，不能 return 出 startHook，否则会让下载相关 hook 全部装不上（如 HD 没有 SearchMoss）
+            val mossResponseHandlerClass = instance.mossResponseHandlerClass ?: return@run
             val searchMossClass =
-                "com.bapis.bilibili.polymer.app.search.v1.SearchMoss".from(mClassLoader) ?: return
+                "com.bapis.bilibili.polymer.app.search.v1.SearchMoss".from(mClassLoader) ?: return@run
             searchMossClass.hookBeforeMethod(
                 "searchAll",
                 "com.bapis.bilibili.polymer.app.search.v1.SearchAllRequest",

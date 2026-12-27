@@ -131,9 +131,32 @@ val platform by lazy {
         }
 }
 
-val logFile by lazy { File(currentContext.externalCacheDir, "log.txt") }
+/**
+ * 模块日志目录。
+ *
+ * 优先写到 `/sdcard/Android/media/<包名>/`：Android 11+ 上 `Android/data` 对文件管理器/其他
+ * 应用不可见，用户无法在进不去设置页时取出日志；`Android/media` 是公开可读的媒体目录，文件
+ * 管理器能直接拿到，也方便排查（内置版用户反馈「我的页设置入口消失」时尤其有用）。
+ * 写不了再回退到原来的 externalCacheDir。
+ */
+private val moduleLogDir: File by lazy {
+    val mediaDir = runCatching { currentContext.getExternalMediaDirs()?.firstOrNull() }.getOrNull()
+    val candidates = listOfNotNull(
+        mediaDir,
+        runCatching { File("/sdcard/Android/media/${currentContext.packageName}") }.getOrNull()
+    )
+    candidates.firstOrNull { dir ->
+        runCatching {
+            if (!dir.isDirectory && !dir.mkdirs()) return@runCatching false
+            val probe = File(dir, "log.txt")
+            probe.exists() || probe.createNewFile() || dir.canWrite()
+        }.getOrDefault(false)
+    } ?: currentContext.externalCacheDir ?: currentContext.cacheDir
+}
 
-val oldLogFile by lazy { File(currentContext.externalCacheDir, "old_log.txt") }
+val logFile by lazy { File(moduleLogDir, "log.txt") }
+
+val oldLogFile by lazy { File(moduleLogDir, "old_log.txt") }
 
 /**
  * [sPrefs] 的进程级实例缓存（**只缓存 SharedPreferences 对象，不缓存任何配置值**）。

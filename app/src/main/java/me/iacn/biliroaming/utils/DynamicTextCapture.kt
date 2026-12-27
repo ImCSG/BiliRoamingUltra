@@ -23,7 +23,7 @@ object DynamicTextCapture {
     private data class MossReplyEntry(val method: String, val reply: Any, val at: Long)
 
     private val mossReplies = java.util.Collections.synchronizedList(ArrayList<MossReplyEntry>())
-    private const val MAX_MOSS_REPLIES = 4
+    private const val MAX_MOSS_REPLIES = 3
 
     fun storeMossReply(method: String, reply: Any?) {
         reply ?: return
@@ -204,7 +204,7 @@ object DynamicTextCapture {
                 if (text.none { it.code > 0x2E80 }) continue
                 mossComments.add(MossComment(text, now))
             }
-            while (mossComments.size > 40) mossComments.removeAt(0)
+            while (mossComments.size > 24) mossComments.removeAt(0)
         }
     }
 
@@ -228,7 +228,7 @@ object DynamicTextCapture {
         val now = System.currentTimeMillis()
         synchronized(mossEntries) {
             mossEntries.add(MossEntry(method, value, now))
-            while (mossEntries.size > 10) mossEntries.removeAt(0)
+            while (mossEntries.size > 6) mossEntries.removeAt(0)
         }
     }
 
@@ -250,10 +250,10 @@ object DynamicTextCapture {
     }
 
     private val jsonEntries = java.util.Collections.synchronizedList(ArrayList<JsonEntry>())
-    private const val MAX_JSON_ENTRIES = 4
+    private const val MAX_JSON_ENTRIES = 3
     // 单条 JSON 最多 2,000,000 字符，原来最多 6 条、再加 rawJson，最坏可常驻十几 MB；
     // 加总上限后仍保留最近的大响应，但不再无限累积。
-    private const val MAX_JSON_TOTAL_CHARS = 3_000_000
+    private const val MAX_JSON_TOTAL_CHARS = 1_500_000
 
     /** 释放动态页的重型捕获缓存（离开动态页/回桌面时调用）。 */
     fun releaseHeavyCaches() {

@@ -23,7 +23,7 @@ object CanvasTextCapture {
                 return
             }
             entries.add(Entry(text, x, y, now, DynamicTextCapture.generation))
-            while (entries.size > 80) entries.removeAt(0)
+            while (entries.size > 48) entries.removeAt(0)
         }
     }
 

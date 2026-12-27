@@ -2,9 +2,15 @@ package me.iacn.biliroaming.hook
 
 import android.app.Activity
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import java.lang.ref.WeakReference
+import kotlin.math.abs
 import me.iacn.biliroaming.BiliBiliPackage.Companion.instance
 import me.iacn.biliroaming.SettingDialog
 import me.iacn.biliroaming.utils.*
@@ -38,6 +44,44 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
     /** 底部标签长按入口是否已提示过失败（避免刷屏）。 */
     @Volatile
     private var bottomTabEntryReported = false
+
+    /** 最近一次 onResume 的主 Activity（9.25 底部标签为 Compose 视图，长按兜底与路由兜底用）。 */
+    private var lastResumedActivityRef: WeakReference<Activity>? = null
+
+    /** 通过路由/触摸入口弹出设置的节流时间戳（避免多入口重复弹窗）。 */
+    private var settingShownAt = 0L
+
+    /** 底部 Compose 标签触摸长按 hook 是否已安装。 */
+    private var touchLongPressInstalled = false
+    private val touchHandler by lazy { Handler(Looper.getMainLooper()) }
+    private var touchLongPressFired = false
+    private var touchStartX = 0f
+    private var touchStartY = 0f
+    private var touchLongPressTask: Runnable? = null
+
+    private fun showSettingOnce(activity: Activity) {
+        val now = SystemClock.uptimeMillis()
+        if (now - settingShownAt < 700L) return
+        settingShownAt = now
+        SettingDialog.show(activity)
+    }
+
+    /** 从 Context / Fragment 等对象解析 Activity，解析不到时退回最近 onResume 的主 Activity。 */
+    private fun findActivityFrom(target: Any?): Activity? {
+        if (target == null) return lastResumedActivityRef?.get()
+        if (target is Activity) return target
+        if (target is android.content.Context) {
+            var ctx: android.content.Context? = target
+            var guard = 0
+            while (ctx != null && guard++ < 8) {
+                if (ctx is Activity) return ctx
+                ctx = (ctx as? android.content.ContextWrapper)?.baseContext
+            }
+        }
+        val viaGet = runCatchingOrNull { target.callMethodAs<Any?>("getActivity") }
+        if (viaGet is Activity) return viaGet
+        return lastResumedActivityRef?.get()
+    }
 
     /**
      * RecyclerView.Adapter.notify* 的统一回调。
@@ -79,6 +123,7 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
 
         instance.mainActivityClass?.hookAfterMethod("onResume") { param ->
             val activity = param.thisObject as? Activity ?: return@hookAfterMethod
+            lastResumedActivityRef = WeakReference(activity)
             // 冷启动时由 splash 捕获标记；部分机型/场景 splash 不会创建，
             // 这里再检查主 Activity 的 Intent，保证从模块 App 跳转一定能打开设置。
             if (startSetting || activity.intent?.hasExtra(START_SETTING_KEY) == true) {
@@ -86,6 +131,10 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 activity.intent?.removeExtra(START_SETTING_KEY)
                 SettingDialog.show(activity)
             }
+            // 9.25 起底部标签是 Compose 视图（WindowAwareComposeView），View 树里没有「我的」
+            // TextView，旧的长按查找找不到候选；改用触摸事件观察兜底（不拦截原事件）。
+            runCatching { installMineTabTouchLongPress() }
+                .onFailure { Log.d("SettingHook: 底部标签触摸长按安装失败 $it") }
             // 底部「我的」标签长按入口：原先在同一个 onResume 上又单独挂了一个 hook（报告 D-08），
             // 这里合并为一个 hook，两项行为都保留。
             activity.window?.decorView?.postDelayed({
@@ -190,7 +239,321 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
         }
 
         installGenericAdapterInjection()
+        installMineV2Injection()
+        installHdMineInjection()
+        installHdRouterHook()
+        installSettingRouteHook()
     }
+
+    /**
+     * 9.25+ V2 我的页（Compose）菜单项点击走 `RouteRequestKt.toRouteRequest(String)` →
+     * `BLRouter.routeTo(RouteRequest, Context)`；自定义 URI 没有注册路由处理器，`routeTo` 往往
+     * 直接返回失败（或被应用消费），所以在这里直接按 URI 截获弹出设置。
+     */
+    private fun installSettingRouteHook() {
+        val cls = "com.bilibili.lib.blrouter.RouteRequestKt".findClassOrNull(mClassLoader) ?: return
+        var hooks = 0
+        cls.declaredMethods.filter { m ->
+            m.name == "toRouteRequest" && m.parameterTypes.size == 1 &&
+                    m.parameterTypes[0] == String::class.java
+        }.forEach { method ->
+            runCatching {
+                method.hookAfterMethod { param ->
+                    if (param.args[0] != SETTING_URI) return@hookAfterMethod
+                    val activity = lastResumedActivityRef?.get() ?: return@hookAfterMethod
+                    Log.d("SettingHook: 通过 toRouteRequest 拦截打开设置")
+                    showSettingOnce(activity)
+                }
+                hooks++
+            }.onFailure { Log.d("SettingHook: toRouteRequest hook 失败 $it") }
+        }
+        Log.d("SettingHook: toRouteRequest 钩子=$hooks")
+    }
+
+    /**
+     * 底部「我的」标签触摸长按兜底（9.25+ Compose 标签栏）。
+     *
+     * hook `Activity.dispatchTouchEvent`，只观察主 Activity 右下角「我的」标签区域：按下后
+     * 500ms 内未移动/抬起则弹出设置。不修改事件，不拦截原点击行为。
+     */
+    private fun installMineTabTouchLongPress() {
+        if (touchLongPressInstalled) return
+        val method = runCatchingOrNull {
+            Activity::class.java.getDeclaredMethod("dispatchTouchEvent", MotionEvent::class.java)
+        } ?: return
+        runCatching {
+            method.hookBeforeMethod { param ->
+                runCatching {
+                    val activity = param.thisObject as? Activity ?: return@runCatching
+                    val mainCls = instance.mainActivityClass ?: return@runCatching
+                    if (!mainCls.isInstance(activity)) return@runCatching
+                    val ev = param.args[0] as? MotionEvent ?: return@runCatching
+                    val decor = activity.window?.decorView ?: return@runCatching
+                    val w = decor.width
+                    val h = decor.height
+                    if (w <= 0 || h <= 0) return@runCatching
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            touchLongPressFired = false
+                            touchLongPressTask?.let { touchHandler.removeCallbacks(it) }
+                            touchLongPressTask = null
+                            if (ev.x >= w * 0.72f && ev.y >= h * 0.85f) {
+                                touchStartX = ev.rawX
+                                touchStartY = ev.rawY
+                                val task = Runnable {
+                                    if (!touchLongPressFired) {
+                                        touchLongPressFired = true
+                                        Log.d("SettingHook: 通过底部「我的」标签长按打开设置")
+                                        showSettingOnce(activity)
+                                    }
+                                }
+                                touchLongPressTask = task
+                                touchHandler.postDelayed(task, 500L)
+                            }
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            if (touchLongPressTask != null &&
+                                (abs(ev.rawX - touchStartX) > 24f || abs(ev.rawY - touchStartY) > 24f)
+                            ) {
+                                touchLongPressTask?.let { touchHandler.removeCallbacks(it) }
+                                touchLongPressTask = null
+                            }
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            touchLongPressTask?.let { touchHandler.removeCallbacks(it) }
+                            touchLongPressTask = null
+                        }
+                    }
+                }
+            }
+            touchLongPressInstalled = true
+            Log.d("SettingHook: 底部标签触摸长按钩子已安装")
+        }.onFailure { Log.d("SettingHook: 底部标签触摸长按 hook 失败 $it") }
+    }
+
+    /**
+     * 哔哩哔哩 HD（平板）2.5.x 的「我的」页菜单注入。
+     *
+     * HD 的「我的」页是 `HdHomeUserCenterFragment`，菜单是**扁平**的 `List<MenuGroup$Item>`
+     * （不是手机版的分组结构），由 `qn(Context, List)` 写入列表并逐个向 `k95/b` 注册点击
+     * handler；我们注入的项没有现成 handler，`k95/b.g` 会直接 return，所以不能只塞进适配器
+     * 列表，必须在 `qn` 处理之前注入，让 `qn` 调用 `R.b(fragment, item)` 用默认 provider
+     * （`tv.danmaku.bili.ui.main2.mine.provider.e`）给它注册 handler，点击时走
+     * `tv.danmaku.bili.ui.h.a` → `BLRouter.routeTo`，再由 [installHdRouterHook] 打开设置。
+     *
+     * `qn` 是混淆名，按签名 `(Context, List) -> void` 匹配（2.5.0/2.5.1 一致）。
+     */
+    private fun installHdMineInjection() {
+        val menuGroupItemClass = instance.menuGroupItemClass ?: return
+        val fragmentClass = "tv.danmaku.bilibilihd.ui.main.mine.HdHomeUserCenterFragment"
+            .findClassOrNull(mClassLoader) ?: return
+        var hooks = 0
+        fragmentClass.declaredMethods.filter { m ->
+            m.parameterTypes.size == 2 &&
+                    m.parameterTypes[0] == android.content.Context::class.java &&
+                    List::class.java.isAssignableFrom(m.parameterTypes[1]) &&
+                    m.returnType == Void.TYPE
+        }.forEach { method ->
+            runCatching {
+                method.hookBeforeMethod { param ->
+                    runCatching {
+                        @Suppress("UNCHECKED_CAST")
+                        val original = param.args[1] as? List<Any> ?: return@hookBeforeMethod
+                        if (original.any { it?.javaClass == menuGroupItemClass && isSettingFlatItem(it) }) {
+                            return@hookBeforeMethod
+                        }
+                        val item = makeSettingItem() ?: return@hookBeforeMethod
+                        // 传副本：列表可能是不可变集合，且不污染调用方缓存的数据
+                        val copy = ArrayList<Any>(original.size + 1)
+                        copy.addAll(original)
+                        copy.add(item)
+                        param.args[1] = copy
+                        Log.d("SettingHook: HD 我的页注入设置项（原项数=${original.size}）")
+                    }.onFailure { Log.d("SettingHook: HD 我的页注入失败 $it") }
+                }
+                hooks++
+            }.onFailure { Log.d("SettingHook: HD 我的页 hook 失败 ${method.name}: $it") }
+        }
+        if (hooks > 0) Log.d("SettingHook: HD 我的页注入钩子=$hooks")
+    }
+
+    private fun isSettingFlatItem(item: Any?): Boolean {
+        if (item == null) return false
+        val idMatch = try {
+            item.getIntField("id") == SETTING_ID
+        } catch (_: Throwable) {
+            runCatchingOrNull { item.getLongField("id") == SETTING_ID.toLong() } ?: false
+        }
+        if (idMatch) return true
+        return runCatchingOrNull { item.getObjectField("uri") == SETTING_URI } ?: false
+    }
+
+    /**
+     * 截获 HD 里 `bilibili://biliroaming` 的路由（`BLRouter.routeTo`），直接弹出设置。
+     *
+     * 手机的设置入口靠 `instance.settingRouterClass` 构造 hook，HD 2.5.x 的菜单项走的是
+     * `com.bilibili.lib.blrouter.BLRouter.routeTo(RouteRequest, Context/Fragment)`，
+     * 这里只拦我们自己的 URI，其它路由原样放行。
+     */
+    private fun installHdRouterHook() {
+        val routerClass = "com.bilibili.lib.blrouter.BLRouter".findClassOrNull(mClassLoader)
+            ?: return
+        val fragmentClass = "androidx.fragment.app.Fragment".findClassOrNull(mClassLoader)
+        var hooks = 0
+        routerClass.declaredMethods.filter { m ->
+            m.name == "routeTo" && m.parameterTypes.size == 2 &&
+                    m.parameterTypes[0].name == "com.bilibili.lib.blrouter.RouteRequest" &&
+                    (m.parameterTypes[1] == android.content.Context::class.java ||
+                            (fragmentClass != null && m.parameterTypes[1] == fragmentClass))
+        }.forEach { method ->
+            runCatching {
+                method.hookBeforeMethod { param ->
+                    runCatching {
+                        val request = param.args[0] ?: return@runCatching
+                        val data = runCatchingOrNull {
+                            request.callMethodAs<Any?>("getData")
+                        } ?: return@runCatching
+                        val uriText = data.toString()
+                        if (uriText != SETTING_URI && !uriText.startsWith("$SETTING_URI?")) {
+                            return@runCatching
+                        }
+                        val activity = findActivityFrom(param.args[1]) ?: return@runCatching
+                        Log.d("SettingHook: 通过路由拦截打开设置")
+                        showSettingOnce(activity)
+                        param.result = null
+                    }.onFailure { Log.d("SettingHook: HD 路由拦截失败 $it") }
+                }
+                hooks++
+            }.onFailure { Log.d("SettingHook: HD 路由 hook 失败 $it") }
+        }
+        if (hooks > 0) Log.d("SettingHook: HD 路由拦截钩子=$hooks")
+    }
+
+    /**
+     * 9.25+ 新版「我的」页（Compose V2）注入。
+     *
+     * 9.25 起「我的」页会按 `dd.wide_mine_v2` 开关切到 V2 Compose 实现（`MineUserCenterViewModelV2`），
+     * 数据是 `AccountMineV2.D` 里的 `List<MenuGroupV2>`，经 collector 构建为 `py0` 状态后发布。
+     * 只给 V1 的 `MenuGroup$Item`/RecyclerView 注入在这条链路上不会显示，表现为「设置入口只在
+     * 第一次（还没切到 V2 时）出现，之后包括重启都不见」。这里 hook 状态构建点 `py0.copy`
+     * （静态方法 `py0.a`），在已经映射为 Normal 的分组里补入 V2 设置项。
+     *
+     * 该链路仅存在于 9.25+；旧版本找不到相关类时直接跳过，不影响 V1 注入。
+     */
+    private fun installMineV2Injection() {
+        // 注意：9.25 的 py0 在默认包（无包名，`Lpy0;`），不是 mineV2 包下。
+        val py0Class = "py0".findClassOrNull(mClassLoader)
+            ?: "tv.danmaku.bili.ui.main2.mineV2.py0".findClassOrNull(mClassLoader)
+        if (py0Class == null) {
+            Log.d("SettingHook: V2 跳过（未找到 py0）")
+            return
+        }
+        val itemClass = "com.bilibili.lib.homepage.mine.MenuGroupV2\$Item"
+            .findClassOrNull(mClassLoader)
+        if (itemClass == null) {
+            Log.d("SettingHook: V2 跳过（未找到 MenuGroupV2\$Item）")
+            return
+        }
+        val typeEnum = "tv.danmaku.bili.ui.main2.mineV2.MenuGroupsType"
+            .findClassOrNull(mClassLoader)
+        if (typeEnum == null) {
+            Log.d("SettingHook: V2 跳过（未找到 MenuGroupsType）")
+            return
+        }
+        val normalOrdinal = typeEnum.enumConstants
+            ?.mapNotNull { it as? Enum<*> }
+            ?.firstOrNull { it.name == "Normal" }?.ordinal
+        if (normalOrdinal == null) {
+            Log.d("SettingHook: V2 跳过（未找到 Normal 枚举）")
+            return
+        }
+        val copyMethod = py0Class.declaredMethods.firstOrNull {
+            it.name == "a" && it.parameterTypes.size == 10 &&
+                    List::class.java.isAssignableFrom(it.parameterTypes[3])
+        }
+        if (copyMethod == null) {
+            Log.d("SettingHook: V2 跳过（未找到 py0.a 10 参 copy）")
+            return
+        }
+        runCatching {
+            copyMethod.hookBeforeMethod { param ->
+                runCatching {
+                    // py0.a 的 copy 掩码：0x10 表示第 4 个字段（d，List）取默认值 py0.d，
+                    // 否则使用调用方传入的 args[3]。此前写成 0x4 会误把新列表当成旧列表，
+                    // 注入到不再使用的分组里（平板/宽屏布局走了带掩码的调用路径时入口消失）。
+                    val mask = param.args[9] as? Int ?: 0
+                    @Suppress("UNCHECKED_CAST")
+                    val passed = param.args[3] as? List<Any>
+                    @Suppress("UNCHECKED_CAST")
+                    val current = param.args[0]?.getObjectFieldOrNullAs<List<Any>>("d")
+                    val groups = if (mask and 0x10 != 0) current else passed
+                    val other = if (mask and 0x10 != 0) passed else current
+                    if (groups != null) {
+                        injectSettingItemV2(groups, itemClass, normalOrdinal)
+                    }
+                    // 保险：另一份列表（若不同）也注入一份，去重逻辑保证幂等
+                    if (other != null && other !== groups) {
+                        injectSettingItemV2(other, itemClass, normalOrdinal)
+                    }
+                }.onFailure { Log.d("SettingHook: V2 注入失败 $it") }
+            }
+        }.onFailure { Log.d("SettingHook: V2 注入钩子安装失败 $it") }
+        Log.d("SettingHook: V2 我的页注入钩子已安装")
+    }
+
+    /** 向 V2 我的页分组数据注入「哔哩漫游设置」（去重，可重复调用）。 */
+    private fun injectSettingItemV2(
+        groups: List<Any>,
+        itemClass: Class<*>,
+        normalOrdinal: Int
+    ) {
+        if (groups.isEmpty()) return
+        for (group in groups) {
+            val itemList = runCatchingOrNull {
+                group.callMethodAs<List<Any>?>("getItemList")
+            } ?: continue
+            if (itemList.any { isSettingV2Item(it) }) return
+        }
+        var target: MutableList<Any>? = null
+        for (group in groups.asReversed()) {
+            val viewType = runCatchingOrNull {
+                group.callMethodAs<Int>("getViewType")
+            } ?: continue
+            if (viewType != normalOrdinal) continue
+            val itemList = runCatchingOrNull {
+                group.callMethodAs<MutableList<Any>?>("getItemList")
+            } ?: continue
+            if (itemList.isNotEmpty()) {
+                target = itemList
+                break
+            }
+        }
+        if (target == null) {
+            Log.dThrottled("settingInjectV2NoGroup", "SettingHook: V2 未找到可用 Normal 分组，跳过注入")
+            return
+        }
+        val item = makeSettingItemV2(itemClass) ?: return
+        runCatching { target.add(0, item) }
+            .onFailure { Log.d("SettingHook: V2 设置项添加失败 $it") }
+            .onSuccess { Log.d("SettingHook: 已注入 V2 设置项（项数=${target.size}）") }
+    }
+
+    private fun isSettingV2Item(item: Any?): Boolean {
+        if (item == null) return false
+        val id = runCatchingOrNull { item.getLongField("id") } ?: return false
+        return id == SETTING_ID.toLong()
+    }
+
+    private fun makeSettingItemV2(itemClass: Class<*>): Any? = runCatchingOrNull {
+        val item = itemClass.new()
+        item.setLongField("id", SETTING_ID.toLong())
+        item.setObjectField("title", "哔哩漫游设置")
+            .setObjectField("icon", SETTING_ICON)
+            .setObjectField("uri", SETTING_URI)
+        item.setIntField("visible", 1)
+        item.setBooleanField("localShow", true)
+        item
+    }.also { if (it == null) Log.d("SettingHook: makeSettingItemV2 失败") }
 
     /**
      * 通用注入：不依赖具体适配器类名，按"内容形态"识别「我的」页适配器。
@@ -320,30 +683,54 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
     private fun installMineTabLongPress(activity: Activity) {
         val decor = activity.window?.decorView ?: return
         if (decor.width <= 0 || decor.height <= 0) return
-        val target = findBottomMineTab(decor, decor.height)
-        if (target == null) {
+        val candidates = findBottomMineTabCandidates(decor, decor.height)
+        if (candidates.isEmpty()) {
             if (!bottomTabEntryReported) {
                 bottomTabEntryReported = true
                 Log.d("SettingHook: 未找到底部「我的」标签（稍后重试）")
             }
             return
         }
-        if (mineTabViewRef?.get() === target) return
-        mineTabViewRef = java.lang.ref.WeakReference(target)
-        target.isLongClickable = true
-        target.setOnLongClickListener {
-            Log.d("SettingHook: 通过底部「我的」标签长按打开设置")
-            SettingDialog.show(activity)
-            true
+        // 不只挂在文字 TextView 上：把文字所在的那一个 tab 项（宽度不超过屏宽一半的祖先容器）
+        // 一起挂上，这样长按图标区域也能触发（部分用户长按的是图标不是文字）。
+        var attached = 0
+        var firstTarget: View? = null
+        for (candidate in candidates) {
+            var view: View? = candidate
+            var depth = 0
+            while (view != null && depth <= 5) {
+                if (view !== decor && view.width > 0 && view.height > 0 &&
+                    view.width <= decor.width * 0.5
+                ) {
+                    if (firstTarget == null) firstTarget = view
+                    view.isLongClickable = true
+                    view.setOnLongClickListener {
+                        Log.d("SettingHook: 通过底部「我的」标签长按打开设置")
+                        SettingDialog.show(activity)
+                        true
+                    }
+                    attached++
+                }
+                val parent = view.parent
+                if (parent !is View || parent === decor) break
+                if (parent.width > decor.width * 0.5) break
+                view = parent
+                depth++
+            }
         }
-        Log.d("SettingHook: 已为底部「我的」标签安装长按设置入口")
+        if (attached == 0) {
+            Log.d("SettingHook: 底部标签长按入口未挂上（候选=${candidates.size}）")
+            return
+        }
+        firstTarget?.let { mineTabViewRef = java.lang.ref.WeakReference(it) }
+        Log.d("SettingHook: 已为底部「我的」标签安装长按设置入口（候选=${candidates.size} 挂载点=$attached）")
     }
 
-    /** 在视图树底部区域按文字「我的」定位底部标签，并向上取可点击容器。 */
-    private fun findBottomMineTab(root: View, screenHeight: Int): View? {
-        var found: View? = null
+    /** 在视图树底部区域按文字/描述「我的」收集底部标签候选视图。 */
+    private fun findBottomMineTabCandidates(root: View, screenHeight: Int): List<View> {
+        val result = ArrayList<View>()
         fun walk(view: View, depth: Int) {
-            if (found != null || depth > 30 || !view.isShown) return
+            if (depth > 30 || !view.isShown) return
             val location = IntArray(2)
             view.getLocationOnScreen(location)
             if (location[1] > screenHeight * 0.85) {
@@ -352,18 +739,7 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                     else -> view.contentDescription?.toString()
                 }
                 if (!label.isNullOrEmpty() && label.contains("我的")) {
-                    var target: View = view
-                    var parent: Any? = view.parent
-                    var guard = 0
-                    while (parent is View && guard++ < 3) {
-                        if (parent.isClickable) {
-                            target = parent
-                            break
-                        }
-                        parent = parent.parent
-                    }
-                    found = target
-                    return
+                    result.add(view)
                 }
             }
             if (view is ViewGroup) {
@@ -371,7 +747,7 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
             }
         }
         walk(root, 0)
-        return found
+        return result
     }
 
     private fun hookAdapterFallback(adapterClass: Class<*>): java.lang.reflect.Field? {
@@ -529,6 +905,8 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
         const val START_SETTING_KEY = "biliroaming_start_setting"
         const val SETTING_URI = "bilibili://biliroaming"
         const val SETTING_ID = 114514
+        const val SETTING_ICON =
+            "https://i0.hdslb.com/bfs/album/276769577d2a5db1d9f914364abad7c5253086f6.png"
 
         /** setAdapter 后延迟注入（保留原 1200ms：部分版本数据晚于 setAdapter 就绪）。 */
         private const val SET_ADAPTER_INJECT_DELAY_MS = 1200L
@@ -550,10 +928,7 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                 item.setLongField("id", SETTING_ID.toLong())
             }
             item.setObjectField("title", "哔哩漫游设置")
-                .setObjectField(
-                    "icon",
-                    "https://i0.hdslb.com/bfs/album/276769577d2a5db1d9f914364abad7c5253086f6.png"
-                )
+                .setObjectField("icon", SETTING_ICON)
                 .setObjectField("uri", SETTING_URI)
             item.setIntField("visible", 1)
             return item

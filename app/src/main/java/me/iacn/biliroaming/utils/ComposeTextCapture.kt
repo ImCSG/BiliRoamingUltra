@@ -19,7 +19,7 @@ object ComposeTextCapture {
         synchronized(entries) {
             if (entries.any { it.text == text && now - it.at < 10_000L }) return
             entries.add(Entry(text, now, DynamicTextCapture.generation))
-            while (entries.size > 30) entries.removeAt(0)
+            while (entries.size > 20) entries.removeAt(0)
         }
     }
 

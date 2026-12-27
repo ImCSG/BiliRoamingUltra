@@ -20,8 +20,8 @@ import java.net.URL
 object OpusWebFetcher {
     // 动态正文/评论抓取结果只保留最近几篇：原先是无上限 ConcurrentHashMap，
     // 9.24 用户长时间刷动态后会把所有页面的正文和评论列表一直留在进程里。
-    private const val MAX_BODY_CACHE = 8
-    private const val MAX_COMMENT_CACHE = 8
+    private const val MAX_BODY_CACHE = 4
+    private const val MAX_COMMENT_CACHE = 4
 
     private val bodyCache = object : LinkedHashMap<String, String>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
