@@ -1,6 +1,7 @@
 package me.iacn.biliroaming.hook
 
 import android.app.Activity
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -58,6 +59,17 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
     private var touchStartX = 0f
     private var touchStartY = 0f
     private var touchLongPressTask: Runnable? = null
+
+    /**
+     * 底部「我的」标签实际可长按区域（屏幕坐标），由 [refreshMineTabHitRects] 从视图树里
+     * 找到的候选视图（含 HD/平板的 View 版标签栏）算出来；为空时退回旧的右下角固定区域。
+     * 1.0.10：平板「我的」标签不一定在屏幕最右侧（HD 的 TabHost 是居中/有限宽度的），
+     * 固定 `x >= 0.72w` 在平板上永远命不中，所以改成按实际标签位置判断。
+     */
+    @Volatile
+    private var mineTabHitRects: List<Rect> = emptyList()
+    @Volatile
+    private var mineTabHitScannedAt = 0L
 
     private fun showSettingOnce(activity: Activity) {
         val now = SystemClock.uptimeMillis()
@@ -310,18 +322,34 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
                             touchLongPressFired = false
                             touchLongPressTask?.let { touchHandler.removeCallbacks(it) }
                             touchLongPressTask = null
-                            if (ev.x >= w * 0.72f && ev.y >= h * 0.85f) {
-                                touchStartX = ev.rawX
-                                touchStartY = ev.rawY
-                                val task = Runnable {
-                                    if (!touchLongPressFired) {
-                                        touchLongPressFired = true
-                                        Log.d("SettingHook: 通过底部「我的」标签长按打开设置")
-                                        showSettingOnce(activity)
-                                    }
+                            if (ev.y >= h * 0.78f) {
+                                val now = SystemClock.uptimeMillis()
+                                if (now - mineTabHitScannedAt > 3000L) {
+                                    refreshMineTabHitRects(activity)
                                 }
-                                touchLongPressTask = task
-                                touchHandler.postDelayed(task, 500L)
+                                val rects = mineTabHitRects
+                                val pointX = ev.rawX.toInt()
+                                val pointY = ev.rawY.toInt()
+                                val inCandidate = rects.any { it.contains(pointX, pointY) }
+                                val tablet = decor.resources.configuration
+                                    .smallestScreenWidthDp >= 600
+                                // 找不到 View 版标签时的兜底：平板底部标签栏（有限宽度）位置不定，
+                                // 只要在屏幕底部区域；手机保持旧右下角区域。
+                                val inFallback = rects.isEmpty() && ev.y >= h * 0.85f &&
+                                        (tablet || ev.x >= w * 0.72f)
+                                if (inCandidate || inFallback) {
+                                    touchStartX = ev.rawX
+                                    touchStartY = ev.rawY
+                                    val task = Runnable {
+                                        if (!touchLongPressFired) {
+                                            touchLongPressFired = true
+                                            Log.d("SettingHook: 通过底部「我的」标签长按打开设置")
+                                            showSettingOnce(activity)
+                                        }
+                                    }
+                                    touchLongPressTask = task
+                                    touchHandler.postDelayed(task, 500L)
+                                }
                             }
                         }
                         MotionEvent.ACTION_MOVE -> {
@@ -717,9 +745,10 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
      * 不再修改 View 树。
      */
     private fun installMineTabLongPress(activity: Activity) {
+        refreshMineTabHitRects(activity)
         val decor = activity.window?.decorView ?: return
         if (decor.width <= 0 || decor.height <= 0) return
-        val candidates = findBottomMineTabCandidates(decor, decor.height)
+        val candidates = findBottomMineTabCandidates(decor, decorBottomThreshold(decor))
         if (candidates.isEmpty()) {
             if (!bottomTabEntryReported) {
                 bottomTabEntryReported = true
@@ -740,17 +769,72 @@ class SettingHook(classLoader: ClassLoader) : BaseHook(classLoader) {
             "${c.javaClass.name}「$label」(${c.width}x${c.height}@${loc[0]},${loc[1]}) " +
                     "parent=${parent?.javaClass?.name}(clickable=${parent?.isClickable})"
         }
-        Log.d("SettingHook: 底部「我的」标签候选=${candidates.size}：$desc")
+        val rectDesc = mineTabHitRects.joinToString(" | ") { r ->
+            "${r.left},${r.top}-${r.right},${r.bottom}"
+        }
+        Log.d("SettingHook: 底部「我的」标签候选=${candidates.size}：$desc 长按区=$rectDesc")
+    }
+
+    /** 视图树底部区域（屏幕坐标 y > 屏高 85%）的起始 y。 */
+    private fun decorBottomThreshold(decor: View): Float {
+        val loc = IntArray(2)
+        decor.getLocationOnScreen(loc)
+        val h = decor.height.takeIf { it > 0 } ?: return Float.MAX_VALUE
+        return loc[1] + h * 0.85f
+    }
+
+    /**
+     * 重新扫描底部「我的」标签，并把可长按区域刷新到 [mineTabHitRects]。
+     * 对每个候选视图向上找可点击的标签容器（HD 的 TabHost 项），取容器矩形外扩 8dp；
+     * 这样平板上标签栏居中/靠左也能正确命中。
+     */
+    private fun refreshMineTabHitRects(activity: Activity) {
+        val decor = activity.window?.decorView ?: return
+        val w = decor.width
+        val h = decor.height
+        if (w <= 0 || h <= 0) return
+        val candidates = findBottomMineTabCandidates(decor, decorBottomThreshold(decor))
+        val rects = ArrayList<Rect>()
+        candidates.forEach { c ->
+            val r = candidateHitRect(c, w, h)
+            if (rects.none { it.contains(r) || r.contains(it) }) rects.add(r)
+        }
+        mineTabHitRects = rects
+        mineTabHitScannedAt = SystemClock.uptimeMillis()
+    }
+
+    private fun candidateHitRect(view: View, screenW: Int, screenH: Int): Rect {
+        var target: View = view
+        var p: Any? = view.parent
+        var depth = 0
+        while (p is View && depth++ < 4) {
+            if (p.isClickable && p.width > 0 && p.height > 0 &&
+                p.width <= screenW * 0.45f && p.height <= screenH * 0.25f
+            ) {
+                target = p
+                break
+            }
+            p = p.parent
+        }
+        val loc = IntArray(2)
+        target.getLocationOnScreen(loc)
+        val pad = (8 * target.resources.displayMetrics.density).toInt()
+        return Rect(
+            loc[0] - pad,
+            loc[1] - pad,
+            loc[0] + target.width + pad,
+            loc[1] + target.height + pad
+        )
     }
 
     /** 在视图树底部区域按文字/描述「我的」收集底部标签候选视图。 */
-    private fun findBottomMineTabCandidates(root: View, screenHeight: Int): List<View> {
+    private fun findBottomMineTabCandidates(root: View, minScreenY: Float): List<View> {
         val result = ArrayList<View>()
         fun walk(view: View, depth: Int) {
             if (depth > 30 || !view.isShown) return
             val location = IntArray(2)
             view.getLocationOnScreen(location)
-            if (location[1] > screenHeight * 0.85) {
+            if (location[1] > minScreenY) {
                 val label = when (view) {
                     is android.widget.TextView -> view.text?.toString()
                     else -> view.contentDescription?.toString()
